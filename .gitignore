@@ -1,5 +1,16 @@
-# Byte-compiled / optimized / DLL files
+# MB Nexus - Project specific
+.env
+.env.*
+!.env.example
+*.pyc
 __pycache__/
+.pytest_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# Byte-compiled / optimized / DLL files
 *.py[codz]
 *$py.class
 
@@ -148,10 +159,7 @@ activemq-data/
 *.sage.py
 
 # Environments
-.env
 .envrc
-.venv
-env/
 venv/
 ENV/
 env.bak/
