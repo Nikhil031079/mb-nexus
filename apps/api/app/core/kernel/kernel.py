@@ -34,6 +34,7 @@ from app.core.storage.provider import StorageManager
 from app.core.tenant.manager import TenantContext, TenantManager
 from app.core.transactions.manager import TransactionManager
 from app.core.version.service import VersionService
+from app.core.intent.engine import IntentEngine
 from app.core.workers.manager import WorkerManager
 
 logger = logging.getLogger(__name__)
@@ -98,6 +99,12 @@ class Kernel:
         self._transaction_manager = TransactionManager()
         self._migration_manager = MigrationManager()
 
+        # Sprint 002: Intent Platform
+        self._intent_engine = IntentEngine(
+            event_bus=self._event_bus,
+            audit_service=self._audit_service,
+        )
+
         self._register_core_services()
 
     def _register_core_services(self) -> None:
@@ -135,6 +142,9 @@ class Kernel:
         self._service_container.register_instance(TenantContext, self._tenant_context)
         self._service_container.register_instance(TransactionManager, self._transaction_manager)
         self._service_container.register_instance(MigrationManager, self._migration_manager)
+
+        # Sprint 002: Intent Platform
+        self._service_container.register_instance(IntentEngine, self._intent_engine)
 
     @property
     def lifecycle(self) -> LifecycleManager:
@@ -245,6 +255,11 @@ class Kernel:
     @property
     def migrations(self) -> MigrationManager:
         return self._migration_manager
+
+    # Sprint 002: Intent Platform properties
+    @property
+    def intents(self) -> IntentEngine:
+        return self._intent_engine
 
     async def boot(self) -> None:
         """Boot the application.

@@ -122,3 +122,7 @@ class TransactionError(MBNexusError):
 
 class SpecificationError(MBNexusError):
     """Specification evaluation failed."""
+
+
+class IntentError(MBNexusError):
+    """Intent platform operation failed."""

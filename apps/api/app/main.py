@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request, Response
 
 from app.capabilities.inventory.api.routes import router as inventory_router
 from app.core.events import Event
+from app.core.intent.api import router as intent_router
 from app.core.kernel import Kernel
 from app.core.logging import get_correlation_id, set_correlation_id
 
@@ -39,6 +40,7 @@ app = FastAPI(
 )
 
 app.include_router(inventory_router)
+app.include_router(intent_router)
 
 
 @app.middleware("http")
