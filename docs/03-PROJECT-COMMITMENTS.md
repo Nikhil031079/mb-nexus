@@ -1,4 +1,4 @@
-# Intent Contract
+# MB NEXUS INTENT CONTRACT
 
 **Version:** 1.0.0
 **Status:** Approved
@@ -6,7 +6,23 @@
 
 ---
 
-## Purpose
+# 1. Purpose
+
+The Intent Contract defines the standard communication model between AI reasoning systems and deterministic execution systems within MB Nexus.
+
+Every AI-generated business recommendation must be represented as an Intent.
+
+No AI component is permitted to execute business actions directly.
+
+Instead, AI proposes an Intent.
+
+The Control API validates the Intent.
+
+Business policies determine whether approval is required.
+
+Only approved Intents may be executed by deterministic workflows.
+
+This contract ensures consistency, traceability, security, and reliability across the platform.
 
 This document defines what MB Nexus promises to its users, operators, and contributors. It is a contract of intent: not a legal agreement, but a binding commitment on the direction of the project. Every design decision must honor these commitments.
 
