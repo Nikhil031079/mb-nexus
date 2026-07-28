@@ -1,7 +1,7 @@
 """Intent Engine for MB Nexus.
 
 Core service that manages Intent lifecycle: creation, retrieval, and listing.
-Publishes events through the EventBus and records audit entries.
+Publishes events through the DomainEventPublisher and records audit entries.
 """
 
 from __future__ import annotations
@@ -9,8 +9,10 @@ from __future__ import annotations
 import logging
 
 from app.core.audit.service import AuditService
-from app.core.events.bus import Event, EventBus
+from app.core.events.bus import EventBus
+from app.core.events.publisher import DomainEventPublisher
 from app.core.intent.enums import IntentPriority, IntentSource, IntentStatus
+from app.core.intent.events import IntentCreated
 from app.core.intent.exceptions import IntentValidationError
 from app.core.intent.models import Intent
 from app.core.intent.repository import IntentRepository
@@ -22,7 +24,7 @@ logger = logging.getLogger(__name__)
 class IntentEngine:
     """Manages Intent creation, retrieval, and listing.
 
-    Integrates with EventBus for domain events and AuditService for
+    Integrates with DomainEventPublisher for domain events and AuditService for
     audit trail recording.
 
     Example usage::
@@ -41,15 +43,22 @@ class IntentEngine:
         event_bus: EventBus | None = None,
         audit_service: AuditService | None = None,
         repository: IntentRepository | None = None,
+        publisher: DomainEventPublisher | None = None,
     ) -> None:
         self._event_bus = event_bus or EventBus()
         self._audit_service = audit_service or AuditService()
         self._repository = repository or IntentRepository()
+        self._publisher = publisher or DomainEventPublisher(event_bus=self._event_bus)
 
     @property
     def repository(self) -> IntentRepository:
         """Access the underlying repository."""
         return self._repository
+
+    @property
+    def publisher(self) -> DomainEventPublisher:
+        """Access the underlying DomainEventPublisher."""
+        return self._publisher
 
     async def create_intent(
         self,
@@ -100,17 +109,15 @@ class IntentEngine:
 
         await self._repository.add(intent)
 
-        self._event_bus.publish(
-            Event(
-                event_type="intent.created",
-                source="intent_engine",
-                data={
-                    "intent_id": intent.intent_id,
-                    "intent_type": intent.intent_type,
-                    "source": intent.source.value,
-                    "created_by": intent.created_by,
-                    "tenant_id": intent.tenant_id,
-                },
+        self._publisher.publish(
+            IntentCreated(
+                intent_id=intent.intent_id,
+                intent_type=intent.intent_type,
+                source=intent.source.value,
+                created_by=intent.created_by,
+                tenant_id=intent.tenant_id,
+                aggregate_type="intent",
+                aggregate_id=intent.intent_id,
             )
         )
 

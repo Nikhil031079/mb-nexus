@@ -17,6 +17,9 @@ from app.core.capabilities.manager import CapabilityManager
 from app.core.config.manager import ConfigManager
 from app.core.database.manager import DatabaseManager
 from app.core.events.bus import Event, EventBus
+from app.core.events.publisher import DomainEventPublisher
+from app.core.events.registry import EventRegistry
+from app.core.events.serializer import EventSerializer
 from app.core.feature_flags.manager import FeatureFlagManager
 from app.core.health.manager import HealthManager
 from app.core.lifecycle.manager import LifecycleManager, LifecycleState
@@ -35,7 +38,20 @@ from app.core.tenant.manager import TenantContext, TenantManager
 from app.core.transactions.manager import TransactionManager
 from app.core.version.service import VersionService
 from app.core.intent.engine import IntentEngine
+from app.core.intent.processor import IntentProcessor
+from app.core.intent.state_machine import IntentStateMachine
+from app.core.policy.engine import PolicyEngine
+from app.core.policy.registry import PolicyRegistry
 from app.core.workers.manager import WorkerManager
+
+from app.core.approval.engine import ApprovalEngine
+from app.core.approval.registry import ApprovalRegistry
+from app.core.approval.repository import ApprovalRepository
+
+from app.core.workflow.backend import InMemoryWorkflowBackend
+from app.core.workflow.engine import WorkflowEngine
+from app.core.workflow.registry import WorkflowRegistry
+from app.core.workflow.repository import WorkflowRepository
 
 logger = logging.getLogger(__name__)
 
@@ -99,13 +115,162 @@ class Kernel:
         self._transaction_manager = TransactionManager()
         self._migration_manager = MigrationManager()
 
-        # Sprint 002: Intent Platform
+        # Sprint 002: Intent Platform — Domain Event Framework
+        self._event_registry = EventRegistry()
+        self._event_serializer = EventSerializer(registry=self._event_registry)
+        self._domain_event_publisher = DomainEventPublisher(
+            event_bus=self._event_bus,
+            serializer=self._event_serializer,
+        )
+
         self._intent_engine = IntentEngine(
             event_bus=self._event_bus,
             audit_service=self._audit_service,
+            publisher=self._domain_event_publisher,
+        )
+        self._intent_processor = IntentProcessor(
+            event_bus=self._event_bus,
+            audit_service=self._audit_service,
+            repository=self._intent_engine.repository,
+            publisher=self._domain_event_publisher,
+        )
+        self._intent_state_machine = IntentStateMachine(
+            event_bus=self._event_bus,
+            repository=self._intent_engine.repository,
         )
 
+        # Sprint 003: Policy Framework
+        self._policy_registry = PolicyRegistry()
+        self._policy_engine = PolicyEngine(
+            registry=self._policy_registry,
+            event_bus=self._event_bus,
+            publisher=self._domain_event_publisher,
+        )
+
+        # Sprint 003: Approval Framework
+        self._approval_registry = ApprovalRegistry()
+        self._approval_repository = ApprovalRepository()
+        self._approval_engine = ApprovalEngine(
+            registry=self._approval_registry,
+            repository=self._approval_repository,
+            publisher=self._domain_event_publisher,
+            audit_service=self._audit_service,
+        )
+
+        # Sprint 003: Workflow Framework
+        self._workflow_registry = WorkflowRegistry()
+        self._workflow_repository = WorkflowRepository()
+        self._workflow_backend = InMemoryWorkflowBackend()
+        self._workflow_engine = WorkflowEngine(
+            registry=self._workflow_registry,
+            repository=self._workflow_repository,
+            backend=self._workflow_backend,
+            publisher=self._domain_event_publisher,
+            audit_service=self._audit_service,
+        )
+
+        # Register platform + capability domain events
+        self._register_domain_events()
+
         self._register_core_services()
+
+    def _register_domain_events(self) -> None:
+        """Register all known DomainEvent types in the EventRegistry."""
+        # Intent events
+        from app.core.intent.events import (
+            IntentCreated,
+            IntentProcessingCompleted,
+            IntentProcessingStarted,
+            IntentUpdated,
+            IntentValidationFailed,
+        )
+
+        for cls in (
+            IntentCreated,
+            IntentUpdated,
+            IntentProcessingStarted,
+            IntentProcessingCompleted,
+            IntentValidationFailed,
+        ):
+            self._event_registry.register(
+                cls.__dataclass_fields__["event_type"].default, cls
+            )
+
+        # Policy events
+        from app.core.policy.events import (
+            PolicyDenied,
+            PolicyEvaluationCompleted,
+            PolicyEvaluationStarted,
+            PolicyRequiresApproval,
+        )
+
+        for cls in (
+            PolicyEvaluationStarted,
+            PolicyEvaluationCompleted,
+            PolicyDenied,
+            PolicyRequiresApproval,
+        ):
+            self._event_registry.register(
+                cls.__dataclass_fields__["event_type"].default, cls
+            )
+
+        # Inventory intent events
+        from app.capabilities.inventory.events.domain_events import (
+            InventoryStockAdjusted,
+            InventoryStockAdjustmentFailed,
+            InventoryStockAdjustmentRequested,
+        )
+
+        for cls in (
+            InventoryStockAdjustmentRequested,
+            InventoryStockAdjusted,
+            InventoryStockAdjustmentFailed,
+        ):
+            self._event_registry.register(
+                cls.__dataclass_fields__["event_type"].default, cls
+            )
+
+        # Approval events
+        from app.core.approval.events import (
+            ApprovalCompleted,
+            ApprovalDelegated,
+            ApprovalGranted,
+            ApprovalRejected,
+            ApprovalRequested,
+        )
+
+        for cls in (
+            ApprovalRequested,
+            ApprovalGranted,
+            ApprovalRejected,
+            ApprovalDelegated,
+            ApprovalCompleted,
+        ):
+            self._event_registry.register(
+                cls.__dataclass_fields__["event_type"].default, cls
+            )
+
+        # Workflow events
+        from app.core.workflow.events import (
+            WorkflowCancelled,
+            WorkflowCompleted,
+            WorkflowFailed,
+            WorkflowPaused,
+            WorkflowResumed,
+            WorkflowStarted,
+        )
+
+        for cls in (
+            WorkflowStarted,
+            WorkflowPaused,
+            WorkflowResumed,
+            WorkflowCompleted,
+            WorkflowFailed,
+            WorkflowCancelled,
+        ):
+            self._event_registry.register(
+                cls.__dataclass_fields__["event_type"].default, cls
+            )
 
     def _register_core_services(self) -> None:
         """Register core services in the DI container."""
@@ -143,8 +308,28 @@ class Kernel:
         self._service_container.register_instance(TransactionManager, self._transaction_manager)
         self._service_container.register_instance(MigrationManager, self._migration_manager)
 
-        # Sprint 002: Intent Platform
+        # Sprint 002: Intent Platform — Domain Event Framework
+        self._service_container.register_instance(EventRegistry, self._event_registry)
+        self._service_container.register_instance(EventSerializer, self._event_serializer)
+        self._service_container.register_instance(DomainEventPublisher, self._domain_event_publisher)
         self._service_container.register_instance(IntentEngine, self._intent_engine)
+        self._service_container.register_instance(IntentProcessor, self._intent_processor)
+        self._service_container.register_instance(IntentStateMachine, self._intent_state_machine)
+
+        # Sprint 003: Policy Framework
+        self._service_container.register_instance(PolicyRegistry, self._policy_registry)
+        self._service_container.register_instance(PolicyEngine, self._policy_engine)
+
+        # Sprint 003: Approval Framework
+        self._service_container.register_instance(ApprovalRegistry, self._approval_registry)
+        self._service_container.register_instance(ApprovalRepository, self._approval_repository)
+        self._service_container.register_instance(ApprovalEngine, self._approval_engine)
+
+        # Sprint 003: Workflow Framework
+        self._service_container.register_instance(WorkflowRegistry, self._workflow_registry)
+        self._service_container.register_instance(WorkflowRepository, self._workflow_repository)
+        self._service_container.register_instance(InMemoryWorkflowBackend, self._workflow_backend)
+        self._service_container.register_instance(WorkflowEngine, self._workflow_engine)
 
     @property
     def lifecycle(self) -> LifecycleManager:
@@ -260,6 +445,66 @@ class Kernel:
     @property
     def intents(self) -> IntentEngine:
         return self._intent_engine
+
+    @property
+    def intent_processor(self) -> IntentProcessor:
+        return self._intent_processor
+
+    @property
+    def intent_state_machine(self) -> IntentStateMachine:
+        return self._intent_state_machine
+
+    # Sprint 002: Domain Event Framework properties
+    @property
+    def event_registry(self) -> EventRegistry:
+        return self._event_registry
+
+    @property
+    def event_serializer(self) -> EventSerializer:
+        return self._event_serializer
+
+    @property
+    def domain_event_publisher(self) -> DomainEventPublisher:
+        return self._domain_event_publisher
+
+    # Sprint 003: Policy Framework properties
+    @property
+    def policy_registry(self) -> PolicyRegistry:
+        return self._policy_registry
+
+    @property
+    def policy_engine(self) -> PolicyEngine:
+        return self._policy_engine
+
+    # Sprint 003: Approval Framework properties
+    @property
+    def approval_engine(self) -> ApprovalEngine:
+        return self._approval_engine
+
+    @property
+    def approval_repository(self) -> ApprovalRepository:
+        return self._approval_repository
+
+    @property
+    def approval_registry(self) -> ApprovalRegistry:
+        return self._approval_registry
+
+    # Sprint 003: Workflow Framework properties
+    @property
+    def workflow_engine(self) -> WorkflowEngine:
+        return self._workflow_engine
+
+    @property
+    def workflow_registry(self) -> WorkflowRegistry:
+        return self._workflow_registry
+
+    @property
+    def workflow_repository(self) -> WorkflowRepository:
+        return self._workflow_repository
+
+    @property
+    def workflow_backend(self) -> InMemoryWorkflowBackend:
+        return self._workflow_backend
 
     async def boot(self) -> None:
         """Boot the application.

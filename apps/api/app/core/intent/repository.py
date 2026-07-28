@@ -6,6 +6,8 @@ Persistence will be added with PostgreSQL in a future sprint.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from app.core.intent.enums import IntentStatus
 from app.core.intent.exceptions import IntentNotFoundError
 from app.core.intent.models import Intent
@@ -41,6 +43,40 @@ class IntentRepository:
         """Update an existing Intent."""
         self._intents[intent.intent_id] = intent
         return intent
+
+    async def update_status(self, intent_id: str, status: IntentStatus) -> Intent:
+        """Update only the status of an Intent.
+
+        Creates a new frozen Intent with the updated status and
+        updated_at timestamp.
+
+        Args:
+            intent_id: The Intent identifier.
+            status: The new status.
+
+        Returns:
+            The updated Intent.
+
+        Raises:
+            IntentNotFoundError: If the Intent does not exist.
+        """
+        intent = await self.get_by_id_required(intent_id)
+        updated = Intent(
+            intent_id=intent.intent_id,
+            intent_type=intent.intent_type,
+            description=intent.description,
+            source=intent.source,
+            status=status,
+            priority=intent.priority,
+            created_by=intent.created_by,
+            tenant_id=intent.tenant_id,
+            action_payload=intent.action_payload,
+            metadata=intent.metadata,
+            created_at=intent.created_at,
+            updated_at=datetime.now(UTC),
+        )
+        self._intents[intent_id] = updated
+        return updated
 
     async def delete(self, intent_id: str) -> bool:
         """Delete an Intent by ID.
