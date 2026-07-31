@@ -55,3 +55,43 @@ class InvalidPurchaseRequisitionStateError(PurchaseRequisitionError):
 
 class DuplicatePurchaseRequisitionNumberError(PurchaseRequisitionError):
     """A purchase requisition with this PR number already exists."""
+
+
+class RFQError(ProcurementError):
+    """RFQ errors (Sprint 4.1 M3)."""
+
+
+class RFQNotFoundError(RFQError):
+    """RFQ does not exist."""
+
+
+class RFQValidationError(RFQError):
+    """RFQ data failed validation."""
+
+
+class InvalidRFQStateError(RFQError):
+    """RFQ is not in a valid state for the requested operation."""
+
+
+class DuplicateRFQNumberError(RFQError):
+    """An RFQ with this RFQ number already exists."""
+
+
+class SupplierQuotationError(RFQError):
+    """Supplier quotation errors (Sprint 4.1 M3)."""
+
+
+class SupplierQuotationNotFoundError(SupplierQuotationError):
+    """Supplier quotation does not exist."""
+
+
+class SupplierQuotationValidationError(SupplierQuotationError):
+    """Supplier quotation data failed validation."""
+
+
+class DuplicateSupplierQuotationError(SupplierQuotationError):
+    """A quotation from this supplier already exists for the RFQ."""
+
+
+class DuplicateQuotationNumberError(SupplierQuotationError):
+    """A quotation with this quotation number already exists."""
