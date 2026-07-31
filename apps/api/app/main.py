@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, Request, Response
 
 from app.capabilities.inventory.api.routes import router as inventory_router
+from app.capabilities.procurement.api.routes import router as procurement_router
 from app.core.events import Event
 from app.core.intent.api import router as intent_router
 from app.core.kernel import Kernel
@@ -40,6 +41,7 @@ app = FastAPI(
 )
 
 app.include_router(inventory_router)
+app.include_router(procurement_router)
 app.include_router(intent_router)
 
 

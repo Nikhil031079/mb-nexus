@@ -1,0 +1,71 @@
+"""Procurement orchestrator service.
+
+Coordinates the Procurement capability sub-services and exposes the
+shared repositories needed by the policy engine.
+"""
+
+from __future__ import annotations
+
+from app.capabilities.procurement.repositories.department_repo import DepartmentRepository
+from app.capabilities.procurement.repositories.purchase_requisition_repo import (
+    PurchaseRequisitionRepository,
+)
+from app.capabilities.procurement.repositories.supplier_repo import SupplierRepository
+from app.capabilities.procurement.repositories.warehouse_repo import WarehouseRepository
+from app.capabilities.procurement.services.purchase_requisition_service import (
+    PurchaseRequisitionService,
+)
+from app.capabilities.procurement.services.supplier_service import SupplierService
+
+
+class ProcurementService:
+    """Coordinates the Procurement capability sub-services."""
+
+    def __init__(
+        self,
+        supplier_repo: SupplierRepository | None = None,
+        requisition_repo: PurchaseRequisitionRepository | None = None,
+        department_repo: DepartmentRepository | None = None,
+        warehouse_repo: WarehouseRepository | None = None,
+    ) -> None:
+        self._supplier_repo = supplier_repo or SupplierRepository()
+        self._suppliers = SupplierService(supplier_repo=self._supplier_repo)
+
+        self._requisition_repo = requisition_repo or PurchaseRequisitionRepository()
+        self._department_repo = department_repo or DepartmentRepository()
+        self._warehouse_repo = warehouse_repo or WarehouseRepository()
+        self._requisitions = PurchaseRequisitionService(
+            requisition_repo=self._requisition_repo,
+            department_repo=self._department_repo,
+            warehouse_repo=self._warehouse_repo,
+        )
+
+    @property
+    def suppliers(self) -> SupplierService:
+        """Access supplier management."""
+        return self._suppliers
+
+    @property
+    def supplier_repo(self) -> SupplierRepository:
+        """Access the shared supplier repository."""
+        return self._supplier_repo
+
+    @property
+    def requisitions(self) -> PurchaseRequisitionService:
+        """Access purchase requisition management."""
+        return self._requisitions
+
+    @property
+    def requisition_repo(self) -> PurchaseRequisitionRepository:
+        """Access the shared purchase requisition repository."""
+        return self._requisition_repo
+
+    @property
+    def department_repo(self) -> DepartmentRepository:
+        """Access the shared department reference repository."""
+        return self._department_repo
+
+    @property
+    def warehouse_repo(self) -> WarehouseRepository:
+        """Access the shared warehouse reference repository."""
+        return self._warehouse_repo
