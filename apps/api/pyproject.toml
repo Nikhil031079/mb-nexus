@@ -34,6 +34,7 @@ ignore = ["E501"]
 "app/capabilities/inventory/domain/entities.py" = ["A002"]
 "app/capabilities/procurement/domain/entities.py" = ["A002"]
 "app/capabilities/procurement/domain/rfq_entities.py" = ["A002"]
+"app/capabilities/procurement/domain/purchase_order.py" = ["A002"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["app"]

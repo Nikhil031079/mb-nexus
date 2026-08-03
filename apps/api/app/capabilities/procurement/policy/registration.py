@@ -1,0 +1,85 @@
+"""Procurement policy rule registration for MB Nexus.
+
+Provides a deterministic list of the RFQ and purchase order policy rules
+and helpers that register them into a PolicyRegistry using the standard
+registry pattern.
+"""
+
+from __future__ import annotations
+
+from app.capabilities.procurement.policy.active_supplier_rule import ActiveSupplierRule
+from app.capabilities.procurement.policy.approved_purchase_requisition_rule import (
+    ApprovedPurchaseRequisitionRule,
+)
+from app.capabilities.procurement.policy.approved_quotation_rule import (
+    ApprovedQuotationRule,
+)
+from app.capabilities.procurement.policy.purchase_order_closable_rule import (
+    PurchaseOrderClosableRule,
+)
+from app.capabilities.procurement.policy.purchase_order_editable_rule import (
+    PurchaseOrderEditableRule,
+)
+from app.capabilities.procurement.policy.rfq_has_items_rule import RFQHasItemsRule
+from app.capabilities.procurement.policy.unique_supplier_quotation_rule import (
+    UniqueSupplierQuotationRule,
+)
+from app.capabilities.procurement.policy.valid_closing_date_rule import ValidClosingDateRule
+from app.capabilities.procurement.policy.valid_supplier_rule import ValidSupplierRule
+from app.core.policy.registry import PolicyRegistry
+from app.core.policy.rules import PolicyRule
+
+
+def get_rfq_rules() -> list[PolicyRule]:
+    """Return all RFQ policy rules in deterministic priority order."""
+    rules: list[PolicyRule] = [
+        ApprovedPurchaseRequisitionRule(),
+        ActiveSupplierRule(),
+        RFQHasItemsRule(),
+        ValidClosingDateRule(),
+        UniqueSupplierQuotationRule(),
+    ]
+    return sorted(rules, key=lambda r: r.priority)
+
+
+def register_rfq_rules(registry: PolicyRegistry) -> list[str]:
+    """Register all RFQ policy rules into the given registry.
+
+    Args:
+        registry: The PolicyRegistry to register into.
+
+    Returns:
+        The registered rule names in priority order.
+    """
+    names: list[str] = []
+    for rule in get_rfq_rules():
+        registry.register(rule)
+        names.append(rule.name)
+    return names
+
+
+def get_po_rules() -> list[PolicyRule]:
+    """Return all purchase order policy rules in deterministic priority order."""
+    rules: list[PolicyRule] = [
+        ValidSupplierRule(),
+        ApprovedQuotationRule(),
+        PurchaseOrderEditableRule(),
+        PurchaseOrderClosableRule(),
+    ]
+    return sorted(rules, key=lambda r: r.priority)
+
+
+def register_po_rules(registry: PolicyRegistry) -> list[str]:
+    """Register all purchase order policy rules into the given registry.
+
+    Args:
+        registry: The PolicyRegistry to register into.
+
+    Returns:
+        The registered rule names in priority order.
+    """
+    names: list[str] = []
+    for rule in get_po_rules():
+        registry.register(rule)
+        names.append(rule.name)
+    return names

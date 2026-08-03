@@ -16,13 +16,7 @@ from typing import Any
 from fastapi import APIRouter
 
 from app.capabilities.inventory.repositories.product_repo import ProductRepository
-from app.capabilities.procurement.application.intent_handler import SupplierCreateHandler
-from app.capabilities.procurement.application.requisition_handler import (
-    PurchaseRequisitionCancelHandler,
-    PurchaseRequisitionCreateHandler,
-    PurchaseRequisitionSubmitHandler,
-    PurchaseRequisitionUpdateHandler,
-)
+from app.capabilities.procurement.bootstrap import register_procurement_capability
 from app.capabilities.procurement.domain.entities import (
     PurchaseRequisitionStatus,
     Supplier,
@@ -30,28 +24,33 @@ from app.capabilities.procurement.domain.entities import (
     SupplierStatus,
 )
 from app.capabilities.procurement.domain.exceptions import ProcurementError
+from app.capabilities.procurement.domain.purchase_order import (
+    PurchaseOrder,
+    PurchaseOrderStatus,
+)
+from app.capabilities.procurement.domain.rfq_entities import RFQStatus
 from app.capabilities.procurement.events.domain_events import (
     ProcurementRequisitionCancelRequested,
     ProcurementRequisitionCreateRequested,
     ProcurementRequisitionSubmitRequested,
     ProcurementSupplierCreateRequested,
 )
-from app.capabilities.procurement.policy.department_exists_rule import DepartmentExistsRule
-from app.capabilities.procurement.policy.positive_quantity_rule import PositiveQuantityRule
-from app.capabilities.procurement.policy.product_exists_rule import ProductExistsRule
-from app.capabilities.procurement.policy.required_date_rule import RequiredDateRule
-from app.capabilities.procurement.policy.requisition_approval_required_rule import (
-    RequisitionApprovalRequiredRule,
+from app.capabilities.procurement.intents import (
+    INTENT_TYPE_PURCHASE_ORDER_CANCEL,
+    INTENT_TYPE_PURCHASE_ORDER_CLOSE,
+    INTENT_TYPE_PURCHASE_ORDER_CREATE,
+    INTENT_TYPE_PURCHASE_ORDER_ISSUE,
+    INTENT_TYPE_RFQ_AWARD,
+    INTENT_TYPE_RFQ_CLOSE,
+    INTENT_TYPE_RFQ_CREATE,
+    INTENT_TYPE_RFQ_ISSUE,
+    INTENT_TYPE_RFQ_UPDATE,
+    INTENT_TYPE_SUPPLIER_QUOTATION_SUBMIT,
 )
-from app.capabilities.procurement.policy.supplier_approval_required_rule import (
-    SupplierApprovalRequiredRule,
-)
-from app.capabilities.procurement.policy.supplier_company_name_rule import (
-    SupplierCompanyNameRule,
-)
-from app.capabilities.procurement.policy.warehouse_exists_rule import WarehouseExistsRule
 from app.capabilities.procurement.services.procurement_service import ProcurementService
-from app.core.approval.chain import ApprovalChain, ApprovalLevel
+from app.capabilities.procurement.workflow.purchase_order_workflow import (
+    WORKFLOW_ID as PO_WORKFLOW_ID,
+)
 from app.core.approval.engine import ApprovalEngine
 from app.core.approval.registry import ApprovalRegistry
 from app.core.approval.repository import ApprovalRepository
@@ -68,8 +67,14 @@ from app.core.intent.enums import IntentPriority, IntentSource
 from app.core.intent.processor import IntentProcessor
 from app.core.intent.repository import IntentRepository
 from app.core.intent.state_machine import IntentStateMachine
+from app.core.policy.decision import DecisionValue, PolicyDecision
 from app.core.policy.engine import PolicyEngine
 from app.core.policy.registry import PolicyRegistry
+from app.core.workflow.backend import InMemoryWorkflowBackend
+from app.core.workflow.engine import WorkflowEngine
+from app.core.workflow.instance import WorkflowInstance
+from app.core.workflow.registry import WorkflowRegistry
+from app.core.workflow.repository import WorkflowRepository
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +90,6 @@ _intent_processor: IntentProcessor | None = None
 _intent_state_machine: IntentStateMachine | None = None
 _policy_registry: PolicyRegistry | None = None
 _policy_engine: PolicyEngine | None = None
-_intent_handler: SupplierCreateHandler | None = None
 _execution_registry: ExecutionRegistry | None = None
 _execution_engine: ExecutionEngine | None = None
 _approval_registry: ApprovalRegistry | None = None
@@ -93,6 +97,12 @@ _approval_repository: ApprovalRepository | None = None
 _approval_engine: ApprovalEngine | None = None
 
 _product_repo: ProductRepository | None = None
+
+_audit_service: AuditService | None = None
+
+_workflow_registry: WorkflowRegistry | None = None
+_workflow_repository: WorkflowRepository | None = None
+_workflow_engine: WorkflowEngine | None = None
 
 
 def get_service() -> ProcurementService:
@@ -129,9 +139,11 @@ def _get_intent_pipeline() -> tuple[
 ]:
     """Lazily initialize and return the shared intent pipeline components."""
     global _event_bus, _intent_repo, _intent_engine, _intent_processor
-    global _intent_state_machine, _policy_registry, _policy_engine, _intent_handler
+    global _intent_state_machine, _policy_registry, _policy_engine
     global _execution_registry, _execution_engine
     global _approval_registry, _approval_repository, _approval_engine
+    global _audit_service
+    global _workflow_registry, _workflow_repository, _workflow_engine
 
     if _intent_engine is not None:
         return _intent_engine, _intent_processor, _intent_state_machine, _policy_engine, _execution_engine, _approval_engine
@@ -144,6 +156,7 @@ def _get_intent_pipeline() -> tuple[
     domain_publisher = DomainEventPublisher(event_bus=_event_bus, serializer=event_serializer)
 
     audit = AuditService()
+    _audit_service = audit
 
     _intent_engine = IntentEngine(
         event_bus=_event_bus,
@@ -163,90 +176,51 @@ def _get_intent_pipeline() -> tuple[
     )
 
     _policy_registry = PolicyRegistry()
-    _policy_registry.register(SupplierCompanyNameRule())
-    _policy_registry.register(SupplierApprovalRequiredRule())
-    _policy_registry.register(DepartmentExistsRule())
-    _policy_registry.register(WarehouseExistsRule())
-    _policy_registry.register(ProductExistsRule())
-    _policy_registry.register(PositiveQuantityRule())
-    _policy_registry.register(RequiredDateRule())
-    _policy_registry.register(RequisitionApprovalRequiredRule())
+    _execution_registry = ExecutionRegistry()
+    _approval_registry = ApprovalRegistry()
+    _workflow_registry = WorkflowRegistry()
+
+    svc = get_service()
+    register_procurement_capability(
+        service=svc,
+        publisher=domain_publisher,
+        audit_service=audit,
+        policy_registry=_policy_registry,
+        execution_registry=_execution_registry,
+        workflow_registry=_workflow_registry,
+        approval_registry=_approval_registry,
+        event_registry=event_registry,
+    )
+
     _policy_engine = PolicyEngine(
         registry=_policy_registry,
         event_bus=_event_bus,
         publisher=domain_publisher,
     )
 
-    svc = get_service()
-    _intent_handler = SupplierCreateHandler(
-        supplier_service=svc.suppliers,
-        publisher=domain_publisher,
-        audit_service=audit,
-    )
-
-    _execution_registry = ExecutionRegistry()
-    _execution_registry.register(_intent_handler)
-    _execution_registry.register(
-        PurchaseRequisitionCreateHandler(
-            requisition_service=svc.requisitions,
-            publisher=domain_publisher,
-            audit_service=audit,
-        )
-    )
-    _execution_registry.register(
-        PurchaseRequisitionUpdateHandler(
-            requisition_service=svc.requisitions,
-            publisher=domain_publisher,
-            audit_service=audit,
-        )
-    )
-    _execution_registry.register(
-        PurchaseRequisitionSubmitHandler(
-            requisition_service=svc.requisitions,
-            publisher=domain_publisher,
-            audit_service=audit,
-        )
-    )
-    _execution_registry.register(
-        PurchaseRequisitionCancelHandler(
-            requisition_service=svc.requisitions,
-            publisher=domain_publisher,
-            audit_service=audit,
-        )
-    )
     _execution_engine = ExecutionEngine(
         registry=_execution_registry,
         publisher=domain_publisher,
         audit_service=audit,
     )
 
-    _approval_registry = ApprovalRegistry()
-    _approval_registry.register(
-        ApprovalChain(
-            intent_type="procurement.supplier.create",
-            levels=(
-                ApprovalLevel(level=0, role="procurement_manager", approval_required=True),
-            ),
-            description="Single procurement manager approval for supplier creation",
-        )
-    )
-    _approval_registry.register(
-        ApprovalChain(
-            intent_type="procurement.requisition.submit",
-            levels=(
-                ApprovalLevel(level=0, role="employee", approval_required=True),
-                ApprovalLevel(level=1, role="department_manager", approval_required=True),
-                ApprovalLevel(level=2, role="purchase_manager", approval_required=True),
-            ),
-            description="Employee → Department Manager → Purchase Manager approval for requisition submission",
-        )
-    )
     _approval_repository = ApprovalRepository()
     _approval_engine = ApprovalEngine(
         registry=_approval_registry,
         repository=_approval_repository,
         publisher=domain_publisher,
         audit_service=audit,
+    )
+
+    _workflow_repository = WorkflowRepository()
+    _workflow_engine = WorkflowEngine(
+        registry=_workflow_registry,
+        repository=_workflow_repository,
+        backend=InMemoryWorkflowBackend(),
+        publisher=domain_publisher,
+        audit_service=audit,
+        execution_engine=_execution_engine,
+        approval_engine=_approval_engine,
     )
 
     return _intent_engine, _intent_processor, _intent_state_machine, _policy_engine, _execution_engine, _approval_engine
@@ -933,6 +907,877 @@ async def cancel_requisition(requisition_id: str, request: dict) -> dict:
 
 
 # =========================================================================
+# Request for Quotation (RFQ)
+# =========================================================================
+
+
+def _parse_rfq_status(raw: str | None) -> RFQStatus | None:
+    """Parse a status string into an RFQStatus."""
+    if not raw:
+        return None
+    try:
+        return RFQStatus(raw)
+    except ValueError:
+        return None
+
+
+def _rfq_configuration() -> dict[str, object]:
+    """Policy configuration for RFQ intents.
+
+    Exposes the reference repositories the data rules validate against.
+    """
+    svc = get_service()
+    return {
+        "requisition_repo": svc.requisition_repo,
+        "supplier_repo": svc.supplier_repo,
+        "quotation_repo": svc.quotation_repo,
+    }
+
+
+def _build_rfq_create_payload(request: dict) -> tuple[dict[str, str] | None, str]:
+    """Build a string-keyed action_payload for an RFQ create intent.
+
+    Line items are serialized to JSON so they fit in the string-keyed
+    ``action_payload``. Returns ``(payload, error)``.
+    """
+    required = (
+        "purchase_requisition_id",
+        "title",
+        "issue_date",
+        "closing_date",
+        "items",
+    )
+    missing = [f for f in required if not request.get(f)]
+    if missing:
+        return None, f"Missing required field(s): {', '.join(missing)}"
+    items = request.get("items")
+    if not isinstance(items, list) or not items:
+        return None, "Missing required field: items must be a non-empty list"
+    return {
+        "purchase_requisition_id": str(request["purchase_requisition_id"]),
+        "title": str(request["title"]),
+        "description": str(request.get("description", "")),
+        "issue_date": str(request["issue_date"]),
+        "closing_date": str(request["closing_date"]),
+        "currency": str(request.get("currency", "USD")),
+        "remarks": str(request.get("remarks", "")),
+        "items": json.dumps(items),
+    }, ""
+
+
+async def _rfq_pipeline_execute(
+    intent_type: str,
+    description: str,
+    user_id: str,
+    payload: dict[str, str],
+    *,
+    force_approval: bool = False,
+    configuration: dict[str, object] | None = None,
+) -> dict:
+    """Run an RFQ intent through the full intent pipeline.
+
+    Mirrors the requisition flow: create intent → submit → validate →
+    policy → approval (when required) → execute → audit. When
+    ``force_approval`` is set (RFQ award), a REQUIRES_APPROVAL decision
+    is synthesized so the intent always routes through the registered
+    approval chain regardless of the policy outcome.
+    """
+    engine, processor, sm, policy_engine, execution_engine, approval_engine = _get_intent_pipeline()
+    config = configuration if configuration is not None else _rfq_configuration()
+
+    try:
+        intent = await engine.create_intent(
+            intent_type=intent_type,
+            description=description,
+            source=IntentSource.USER,
+            created_by=user_id,
+            priority=IntentPriority.NORMAL,
+            action_payload=payload,
+            metadata={"request_source": "api"},
+        )
+
+        await sm.transition(intent, "submit")
+
+        validation_result = await processor.process(intent)
+        if not validation_result.is_valid:
+            await sm.transition(intent, "reject", payload={"reason": "validation_failed"})
+            return {
+                "success": False,
+                "error": "Intent validation failed",
+                "intent_id": intent.intent_id,
+                "issues": [
+                    {"code": i.code, "message": i.message, "severity": i.severity.value}
+                    for i in validation_result.issues
+                ],
+            }
+
+        decision = await policy_engine.evaluate(
+            intent,
+            correlation_id=intent.intent_id,
+            tenant_id=intent.tenant_id,
+            user_id=user_id,
+            configuration=config,
+        )
+
+        if decision.is_denied:
+            await sm.transition(intent, "reject", payload={"reason": decision.explanation})
+            denied_reasons = "; ".join(r.message for r in decision.rule_results if r.failed)
+            return {
+                "success": False,
+                "error": denied_reasons or decision.explanation,
+                "intent_id": intent.intent_id,
+            }
+
+        if force_approval:
+            decision = PolicyDecision(
+                decision=DecisionValue.REQUIRES_APPROVAL,
+                rule_results=decision.rule_results,
+                explanation="RFQ award requires procurement manager approval",
+            )
+
+        if decision.requires_approval:
+            approval_request = await approval_engine.receive(
+                intent,
+                decision,
+                correlation_id=intent.intent_id,
+                tenant_id=intent.tenant_id,
+                user_id=user_id,
+            )
+            if approval_request is not None:
+                return {
+                    "success": False,
+                    "status": "requires_approval",
+                    "approval_request_id": approval_request.id,
+                    "intent_id": intent.intent_id,
+                    "message": decision.explanation,
+                }
+
+        await sm.transition(intent, "approve")
+        await sm.transition(intent, "execute")
+
+        exec_result = await execution_engine.execute(
+            intent,
+            decision,
+            configuration=config,
+        )
+
+        if exec_result.success:
+            await sm.transition(intent, "complete")
+            return {"success": True, "data": exec_result.output, "intent_id": intent.intent_id}
+
+        await sm.transition(intent, "fail")
+        return {
+            "success": False,
+            "error": "; ".join(exec_result.errors),
+            "intent_id": intent.intent_id,
+        }
+
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    except Exception as exc:
+        logger.exception("RFQ intent pipeline error: intent_type=%s", intent_type)
+        return {"success": False, "error": str(exc)}
+
+
+@router.get("/rfqs")
+async def list_rfqs(status: str | None = None) -> dict:
+    svc = get_service()
+    try:
+        if status is not None:
+            status_enum = _parse_rfq_status(status)
+            if status_enum is None:
+                return {
+                    "success": False,
+                    "error": f"Invalid status '{status}'. Must be one of: "
+                    + ", ".join(s.value for s in RFQStatus),
+                }
+            rfqs = await svc.rfq_repo.get_by_status(status_enum)
+        else:
+            rfqs = await svc.rfq_repo.list_all()
+        return {
+            "success": True,
+            "data": [r.to_dict() for r in rfqs],
+        }
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+
+
+@router.get("/rfqs/{rfq_id}")
+async def get_rfq(rfq_id: str) -> dict:
+    svc = get_service()
+    try:
+        rfq = await svc.rfqs.rfq_repo.get_by_id(rfq_id)
+        if rfq is None:
+            return {"success": False, "error": f"RFQ '{rfq_id}' not found"}
+        return {"success": True, "data": rfq.to_dict()}
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+
+
+@router.post("/rfqs")
+async def create_rfq(request: dict) -> dict:
+    """Create a draft RFQ — routed through the Intent pipeline."""
+    payload, error = _build_rfq_create_payload(request)
+    if error:
+        return {"success": False, "error": error}
+
+    user_id = request.get("user_id", "")
+    return await _rfq_pipeline_execute(
+        intent_type=INTENT_TYPE_RFQ_CREATE,
+        description=f"Create RFQ for requisition {payload['purchase_requisition_id']}",
+        user_id=user_id,
+        payload=payload,
+    )
+
+
+@router.put("/rfqs/{rfq_id}")
+async def update_rfq(rfq_id: str, request: dict) -> dict:
+    """Update a draft RFQ — routed through the Intent pipeline.
+
+    The intent payload carries the full RFQ state (current values merged
+    with the request overrides) so the policy data rules validate the
+    complete resource, matching PUT semantics.
+    """
+    svc = get_service()
+    try:
+        current = await svc.rfqs.rfq_repo.get_by_id(rfq_id)
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    if current is None:
+        return {"success": False, "error": f"RFQ '{rfq_id}' not found"}
+
+    items = (
+        request.get("items")
+        if request.get("items") is not None
+        else [i.to_dict() for i in current.items]
+    )
+    payload: dict[str, str] = {
+        "rfq_id": rfq_id,
+        "rfq_number": current.rfq_number,
+        "title": str(request.get("title", current.title)),
+        "description": str(request.get("description", current.description)),
+        "issue_date": str(
+            request.get(
+                "issue_date",
+                current.issue_date.isoformat() if current.issue_date else "",
+            )
+        ),
+        "closing_date": str(
+            request.get(
+                "closing_date",
+                current.closing_date.isoformat() if current.closing_date else "",
+            )
+        ),
+        "currency": str(request.get("currency", current.currency)),
+        "remarks": str(request.get("remarks", current.remarks)),
+        "items": json.dumps(items),
+    }
+
+    user_id = request.get("user_id", "")
+    return await _rfq_pipeline_execute(
+        intent_type=INTENT_TYPE_RFQ_UPDATE,
+        description=f"Update RFQ {rfq_id}",
+        user_id=user_id,
+        payload=payload,
+    )
+
+
+@router.post("/rfqs/{rfq_id}/issue")
+async def issue_rfq(rfq_id: str, request: dict) -> dict:
+    """Issue an RFQ to suppliers — routed through the Intent pipeline."""
+    svc = get_service()
+    try:
+        current = await svc.rfqs.rfq_repo.get_by_id(rfq_id)
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    if current is None:
+        return {"success": False, "error": f"RFQ '{rfq_id}' not found"}
+
+    payload: dict[str, str] = {
+        "rfq_id": rfq_id,
+        "rfq_number": current.rfq_number,
+        "issue_date": str(
+            request.get(
+                "issue_date",
+                current.issue_date.isoformat() if current.issue_date else "",
+            )
+        ),
+        "closing_date": str(
+            request.get(
+                "closing_date",
+                current.closing_date.isoformat() if current.closing_date else "",
+            )
+        ),
+        "supplier_ids": json.dumps([str(s) for s in request.get("supplier_ids", [])]),
+    }
+
+    user_id = request.get("user_id", "")
+    return await _rfq_pipeline_execute(
+        intent_type=INTENT_TYPE_RFQ_ISSUE,
+        description=f"Issue RFQ {rfq_id} to suppliers",
+        user_id=user_id,
+        payload=payload,
+    )
+
+
+@router.post("/rfqs/{rfq_id}/supplier-quotations")
+async def submit_supplier_quotation(rfq_id: str, request: dict) -> dict:
+    """Submit a supplier quotation for an RFQ — routed through the Intent pipeline."""
+    required = ("supplier_id", "total_amount")
+    missing = [f for f in required if request.get(f) is None]
+    if missing:
+        return {"success": False, "error": f"Missing required field(s): {', '.join(missing)}"}
+
+    payload: dict[str, str] = {
+        "rfq_id": rfq_id,
+        "supplier_id": str(request["supplier_id"]),
+        "submission_date": str(request.get("submission_date", "")),
+        "currency": str(request.get("currency", "USD")),
+        "delivery_days": str(request.get("delivery_days", "0") or 0),
+        "payment_terms": str(request.get("payment_terms", "")),
+        "total_amount": str(request["total_amount"]),
+        "remarks": str(request.get("remarks", "")),
+        "items": json.dumps(request.get("items", [])),
+    }
+
+    user_id = request.get("user_id", "")
+    return await _rfq_pipeline_execute(
+        intent_type=INTENT_TYPE_SUPPLIER_QUOTATION_SUBMIT,
+        description=f"Submit supplier quotation for RFQ {rfq_id}",
+        user_id=user_id,
+        payload=payload,
+    )
+
+
+@router.get("/rfqs/{rfq_id}/quotations")
+async def list_rfq_quotations(rfq_id: str) -> dict:
+    svc = get_service()
+    try:
+        rfq = await svc.rfqs.rfq_repo.get_by_id(rfq_id)
+        if rfq is None:
+            return {"success": False, "error": f"RFQ '{rfq_id}' not found"}
+        quotations = await svc.rfqs.quotation_repo.get_by_rfq(rfq_id)
+        return {
+            "success": True,
+            "data": [q.to_dict() for q in quotations],
+        }
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+
+
+@router.post("/rfqs/{rfq_id}/close")
+async def close_rfq(rfq_id: str, request: dict) -> dict:
+    """Close an RFQ to further quotations — routed through the Intent pipeline."""
+    svc = get_service()
+    try:
+        current = await svc.rfqs.rfq_repo.get_by_id(rfq_id)
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    if current is None:
+        return {"success": False, "error": f"RFQ '{rfq_id}' not found"}
+
+    payload: dict[str, str] = {
+        "rfq_id": rfq_id,
+        "rfq_number": current.rfq_number,
+    }
+
+    user_id = request.get("user_id", "")
+    return await _rfq_pipeline_execute(
+        intent_type=INTENT_TYPE_RFQ_CLOSE,
+        description=f"Close RFQ {rfq_id}",
+        user_id=user_id,
+        payload=payload,
+    )
+
+
+@router.post("/rfqs/{rfq_id}/award")
+async def award_rfq(rfq_id: str, request: dict) -> dict:
+    """Award an RFQ to a winning quotation — routed through the Intent pipeline.
+
+    The award always routes through the procurement manager approval
+    chain (RFQ_AWARD_APPROVAL_CHAIN), so the endpoint synthesizes a
+    REQUIRES_APPROVAL decision regardless of the policy outcome.
+    """
+    svc = get_service()
+    try:
+        current = await svc.rfqs.rfq_repo.get_by_id(rfq_id)
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    if current is None:
+        return {"success": False, "error": f"RFQ '{rfq_id}' not found"}
+
+    required = ("quotation_id",)
+    missing = [f for f in required if request.get(f) is None]
+    if missing:
+        return {"success": False, "error": f"Missing required field(s): {', '.join(missing)}"}
+
+    quotation = await svc.rfqs.quotation_repo.get_by_id(str(request["quotation_id"]))
+    if quotation is None:
+        return {
+            "success": False,
+            "error": f"Supplier quotation '{request['quotation_id']}' not found",
+        }
+
+    payload: dict[str, str] = {
+        "rfq_id": rfq_id,
+        "rfq_number": current.rfq_number,
+        "quotation_id": quotation.id,
+        "supplier_id": quotation.supplier_id,
+        "total_amount": str(quotation.total_amount),
+        "remarks": str(request.get("remarks", "")),
+    }
+
+    user_id = request.get("user_id", "")
+    return await _rfq_pipeline_execute(
+        intent_type=INTENT_TYPE_RFQ_AWARD,
+        description=f"Award RFQ {rfq_id} to supplier {quotation.supplier_id}",
+        user_id=user_id,
+        payload=payload,
+        force_approval=True,
+    )
+
+
+# =========================================================================
+# Purchase orders
+# =========================================================================
+
+_PO_INTENT_TYPES = (
+    INTENT_TYPE_PURCHASE_ORDER_CREATE,
+    INTENT_TYPE_PURCHASE_ORDER_ISSUE,
+    INTENT_TYPE_PURCHASE_ORDER_CANCEL,
+    INTENT_TYPE_PURCHASE_ORDER_CLOSE,
+)
+
+
+def _parse_po_status(raw: str | None) -> PurchaseOrderStatus | None:
+    """Parse a status string into a PurchaseOrderStatus."""
+    if not raw:
+        return None
+    try:
+        return PurchaseOrderStatus(raw)
+    except ValueError:
+        return None
+
+
+def _po_configuration() -> dict[str, object]:
+    """Policy configuration for purchase order intents.
+
+    Exposes the reference repositories the data rules validate against.
+    """
+    svc = get_service()
+    return {
+        "supplier_repo": svc.supplier_repo,
+        "quotation_repo": svc.quotation_repo,
+        "po_repo": svc.po_repo,
+    }
+
+
+def _build_po_create_payload(request: dict) -> tuple[dict[str, str] | None, str]:
+    """Build a string-keyed action_payload for a purchase order create intent.
+
+    Line items are serialized to JSON so they fit in the string-keyed
+    ``action_payload``. Returns ``(payload, error)``.
+    """
+    required = ("supplier_id", "items")
+    missing = [f for f in required if not request.get(f)]
+    if missing:
+        return None, f"Missing required field(s): {', '.join(missing)}"
+    items = request.get("items")
+    if not isinstance(items, list) or not items:
+        return None, "Missing required field: items must be a non-empty list"
+    return {
+        "supplier_id": str(request["supplier_id"]),
+        "purchase_requisition_id": str(request.get("purchase_requisition_id", "")),
+        "rfq_id": str(request.get("rfq_id", "")),
+        "quotation_id": str(request.get("quotation_id", "")),
+        "order_date": str(request.get("order_date", "")),
+        "expected_delivery": str(request.get("expected_delivery", "")),
+        "currency": str(request.get("currency", "USD")),
+        "remarks": str(request.get("remarks", "")),
+        "items": json.dumps(items),
+    }, ""
+
+
+def _build_po_issue_payload(
+    po_id: str,
+    current: PurchaseOrder,
+    request: dict,
+) -> dict[str, str]:
+    """Build a string-keyed action_payload for a purchase order issue intent."""
+    return {
+        "po_id": po_id,
+        "po_number": current.po_number,
+        "order_date": str(
+            request.get(
+                "order_date",
+                current.order_date.isoformat() if current.order_date else "",
+            )
+        ),
+        "expected_delivery": str(
+            request.get(
+                "expected_delivery",
+                current.expected_delivery.isoformat() if current.expected_delivery else "",
+            )
+        ),
+    }
+
+
+def _build_po_cancel_payload(
+    po_id: str,
+    current: PurchaseOrder,
+    request: dict,
+) -> dict[str, str]:
+    """Build a string-keyed action_payload for a purchase order cancel intent."""
+    return {
+        "po_id": po_id,
+        "po_number": current.po_number,
+        "reason": str(request.get("reason", "")),
+    }
+
+
+def _build_po_close_payload(
+    po_id: str,
+    current: PurchaseOrder,
+) -> dict[str, str]:
+    """Build a string-keyed action_payload for a purchase order close intent."""
+    return {
+        "po_id": po_id,
+        "po_number": current.po_number,
+    }
+
+
+def _find_po_workflow(po_id: str) -> WorkflowInstance | None:
+    """Return the workflow instance tracking a purchase order, if any."""
+    engine = _workflow_engine
+    if engine is None:
+        return None
+    for instance in engine.list_instances():
+        if instance.metadata.get("po_id") == po_id:
+            return instance
+    return None
+
+
+async def _start_po_workflow(
+    po_id: str,
+    intent_id: str,
+    user_id: str,
+) -> WorkflowInstance | None:
+    """Start a purchase order workflow and advance to the issue approval step."""
+    engine = _workflow_engine
+    if engine is None:
+        return None
+    instance = await engine.start(
+        PO_WORKFLOW_ID,
+        intent_id=intent_id,
+        created_by=user_id,
+        metadata={"po_id": po_id},
+    )
+    return await engine.advance(instance.id)
+
+
+async def _advance_po_workflow(
+    po_id: str,
+    *,
+    to_complete: bool = False,
+) -> WorkflowInstance | None:
+    """Advance the workflow tracking a purchase order.
+
+    Resumes a waiting instance first. When ``to_complete`` is set the
+    workflow is advanced through its remaining steps until it reaches a
+    terminal state (used after the final close operation).
+    """
+    engine = _workflow_engine
+    if engine is None:
+        return None
+    instance = _find_po_workflow(po_id)
+    if instance is None or instance.is_terminal:
+        return instance
+    if instance.is_waiting:
+        instance = await engine.resume(instance.id)
+    instance = await engine.advance(instance.id)
+    if to_complete and instance.is_active:
+        instance = await engine.advance(instance.id)
+    return instance
+
+
+async def _po_pipeline_execute(
+    intent_type: str,
+    description: str,
+    user_id: str,
+    payload: dict[str, str],
+    *,
+    force_approval: bool = False,
+    start_workflow: bool = False,
+) -> dict:
+    """Run a purchase order intent through the full intent pipeline.
+
+    Mirrors the RFQ flow: create intent → submit → validate → policy →
+    approval (when required) → execute → audit. When ``force_approval``
+    is set (purchase order issue), a REQUIRES_APPROVAL decision is
+    synthesized so the intent always routes through the registered
+    approval chain. When ``start_workflow`` is set (purchase order
+    create), a purchase order workflow instance is started and advanced
+    to the issue approval step.
+    """
+    engine, processor, sm, policy_engine, execution_engine, approval_engine = _get_intent_pipeline()
+
+    try:
+        intent = await engine.create_intent(
+            intent_type=intent_type,
+            description=description,
+            source=IntentSource.USER,
+            created_by=user_id,
+            priority=IntentPriority.NORMAL,
+            action_payload=payload,
+            metadata={"request_source": "api"},
+        )
+
+        await sm.transition(intent, "submit")
+
+        validation_result = await processor.process(intent)
+        if not validation_result.is_valid:
+            await sm.transition(intent, "reject", payload={"reason": "validation_failed"})
+            return {
+                "success": False,
+                "error": "Intent validation failed",
+                "intent_id": intent.intent_id,
+                "issues": [
+                    {"code": i.code, "message": i.message, "severity": i.severity.value}
+                    for i in validation_result.issues
+                ],
+            }
+
+        decision = await policy_engine.evaluate(
+            intent,
+            correlation_id=intent.intent_id,
+            tenant_id=intent.tenant_id,
+            user_id=user_id,
+            configuration=_po_configuration(),
+        )
+
+        if decision.is_denied:
+            await sm.transition(intent, "reject", payload={"reason": decision.explanation})
+            denied_reasons = "; ".join(r.message for r in decision.rule_results if r.failed)
+            return {
+                "success": False,
+                "error": denied_reasons or decision.explanation,
+                "intent_id": intent.intent_id,
+            }
+
+        if force_approval:
+            decision = PolicyDecision(
+                decision=DecisionValue.REQUIRES_APPROVAL,
+                rule_results=decision.rule_results,
+                explanation="Purchase order issue requires procurement manager approval",
+            )
+
+        if decision.requires_approval:
+            approval_request = await approval_engine.receive(
+                intent,
+                decision,
+                correlation_id=intent.intent_id,
+                tenant_id=intent.tenant_id,
+                user_id=user_id,
+            )
+            if approval_request is not None:
+                return {
+                    "success": False,
+                    "status": "requires_approval",
+                    "approval_request_id": approval_request.id,
+                    "intent_id": intent.intent_id,
+                    "message": decision.explanation,
+                }
+
+        await sm.transition(intent, "approve")
+        await sm.transition(intent, "execute")
+
+        exec_result = await execution_engine.execute(
+            intent,
+            decision,
+            configuration=_po_configuration(),
+        )
+
+        if exec_result.success:
+            await sm.transition(intent, "complete")
+            data: dict[str, object] = dict(exec_result.output)
+            if start_workflow and intent_type == INTENT_TYPE_PURCHASE_ORDER_CREATE:
+                po_id = str(exec_result.output.get("po_id", ""))
+                if po_id:
+                    instance = await _start_po_workflow(po_id, intent.intent_id, user_id)
+                    if instance is not None:
+                        data["workflow_instance_id"] = instance.id
+                        data["workflow_status"] = instance.status.value
+            return {"success": True, "data": data, "intent_id": intent.intent_id}
+
+        await sm.transition(intent, "fail")
+        return {
+            "success": False,
+            "error": "; ".join(exec_result.errors),
+            "intent_id": intent.intent_id,
+        }
+
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    except Exception as exc:
+        logger.exception("Purchase order intent pipeline error: intent_type=%s", intent_type)
+        return {"success": False, "error": str(exc)}
+
+
+@router.get("/purchase-orders")
+async def list_purchase_orders(status: str | None = None) -> dict:
+    svc = get_service()
+    try:
+        if status is not None:
+            status_enum = _parse_po_status(status)
+            if status_enum is None:
+                return {
+                    "success": False,
+                    "error": f"Invalid status '{status}'. Must be one of: "
+                    + ", ".join(s.value for s in PurchaseOrderStatus),
+                }
+            orders = await svc.po_repo.by_status(status_enum)
+        else:
+            orders = await svc.po_repo.list_all()
+        return {
+            "success": True,
+            "data": [po.to_dict() for po in orders],
+        }
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+
+
+@router.get("/purchase-orders/{po_id}")
+async def get_purchase_order(po_id: str) -> dict:
+    svc = get_service()
+    try:
+        po = await svc.po_repo.get_by_id(po_id)
+        if po is None:
+            return {"success": False, "error": f"Purchase order '{po_id}' not found"}
+        return {"success": True, "data": po.to_dict()}
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+
+
+@router.post("/purchase-orders")
+async def create_purchase_order(request: dict) -> dict:
+    """Create a draft purchase order — routed through the Intent pipeline.
+
+    On success a purchase order workflow instance is started and advanced
+    to the issue approval step.
+    """
+    payload, error = _build_po_create_payload(request)
+    if error:
+        return {"success": False, "error": error}
+
+    user_id = request.get("user_id", "")
+    return await _po_pipeline_execute(
+        intent_type=INTENT_TYPE_PURCHASE_ORDER_CREATE,
+        description=f"Create purchase order for supplier {payload['supplier_id']}",
+        user_id=user_id,
+        payload=payload,
+        start_workflow=True,
+    )
+
+
+@router.post("/purchase-orders/{po_id}/issue")
+async def issue_purchase_order(po_id: str, request: dict) -> dict:
+    """Issue a purchase order to a supplier — routed through the Intent pipeline.
+
+    Issuance always routes through the procurement manager approval chain
+    (PO_ISSUE_APPROVAL_CHAIN), so the endpoint synthesizes a
+    REQUIRES_APPROVAL decision regardless of the policy outcome.
+    """
+    svc = get_service()
+    try:
+        current = await svc.po_repo.get_by_id(po_id)
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    if current is None:
+        return {"success": False, "error": f"Purchase order '{po_id}' not found"}
+
+    payload = _build_po_issue_payload(po_id, current, request)
+    user_id = request.get("user_id", "")
+    return await _po_pipeline_execute(
+        intent_type=INTENT_TYPE_PURCHASE_ORDER_ISSUE,
+        description=f"Issue purchase order {po_id} to supplier",
+        user_id=user_id,
+        payload=payload,
+        force_approval=True,
+    )
+
+
+@router.post("/purchase-orders/{po_id}/cancel")
+async def cancel_purchase_order(po_id: str, request: dict) -> dict:
+    """Cancel a draft or issued purchase order — routed through the Intent pipeline."""
+    svc = get_service()
+    try:
+        current = await svc.po_repo.get_by_id(po_id)
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    if current is None:
+        return {"success": False, "error": f"Purchase order '{po_id}' not found"}
+
+    payload = _build_po_cancel_payload(po_id, current, request)
+    user_id = request.get("user_id", "")
+    return await _po_pipeline_execute(
+        intent_type=INTENT_TYPE_PURCHASE_ORDER_CANCEL,
+        description=f"Cancel purchase order {po_id}",
+        user_id=user_id,
+        payload=payload,
+    )
+
+
+@router.post("/purchase-orders/{po_id}/close")
+async def close_purchase_order(po_id: str, request: dict) -> dict:
+    """Close an issued purchase order as fulfilled — routed through the Intent pipeline.
+
+    On success the tracking workflow is advanced through its remaining
+    steps to completion.
+    """
+    svc = get_service()
+    try:
+        current = await svc.po_repo.get_by_id(po_id)
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    if current is None:
+        return {"success": False, "error": f"Purchase order '{po_id}' not found"}
+
+    payload = _build_po_close_payload(po_id, current)
+    user_id = request.get("user_id", "")
+    result = await _po_pipeline_execute(
+        intent_type=INTENT_TYPE_PURCHASE_ORDER_CLOSE,
+        description=f"Close purchase order {po_id}",
+        user_id=user_id,
+        payload=payload,
+    )
+    if result.get("success"):
+        await _advance_po_workflow(po_id, to_complete=True)
+    return result
+
+
+@router.get("/purchase-orders/{po_id}/workflow")
+async def get_purchase_order_workflow(po_id: str) -> dict:
+    """Get the workflow status tracking a purchase order lifecycle."""
+    instance = _find_po_workflow(po_id)
+    if instance is None:
+        return {
+            "success": False,
+            "error": f"No workflow instance for purchase order '{po_id}'",
+        }
+    return {
+        "success": True,
+        "data": {
+            "workflow_instance_id": instance.id,
+            "definition_id": instance.definition_id,
+            "status": instance.status.value,
+            "current_step": instance.current_step,
+            "created_by": instance.created_by,
+            "step_count": len(instance.step_results),
+        },
+    }
+
+
+# =========================================================================
 # Approval
 # =========================================================================
 
@@ -1016,12 +1861,17 @@ async def submit_approval_decision(request_id: str, request: dict) -> dict:
                 }
 
             svc = get_service()
+            configuration = (
+                _po_configuration()
+                if intent_obj.intent_type in _PO_INTENT_TYPES
+                else {"supplier_repo": svc.supplier_repo}
+            )
             policy_decision = await policy_engine.evaluate(
                 intent_obj,
                 correlation_id=intent_id,
                 tenant_id=intent_obj.tenant_id,
                 user_id=updated_request.created_by,
-                configuration={"supplier_repo": svc.supplier_repo},
+                configuration=configuration,
             )
 
             await sm.transition(intent_obj, "approve")
@@ -1030,7 +1880,7 @@ async def submit_approval_decision(request_id: str, request: dict) -> dict:
             exec_result = await execution_engine.execute(
                 intent_obj,
                 policy_decision,
-                configuration={"supplier_repo": svc.supplier_repo},
+                configuration=configuration,
             )
 
             if exec_result.success:
@@ -1040,7 +1890,12 @@ async def submit_approval_decision(request_id: str, request: dict) -> dict:
                     "supplier_id": exec_result.output.get("supplier_id", ""),
                     "company_name": exec_result.output.get("company_name", ""),
                     "status": exec_result.output.get("status", ""),
+                    "output": exec_result.output,
                 }
+                if intent_obj.intent_type == INTENT_TYPE_PURCHASE_ORDER_ISSUE:
+                    po_id = str(exec_result.output.get("po_id", ""))
+                    if po_id:
+                        await _advance_po_workflow(po_id)
             else:
                 await sm.transition(intent_obj, "fail")
                 result["data"]["execution"] = {
@@ -1064,6 +1919,7 @@ PROCUREMENT_PERMISSIONS = [
     {"resource": "procurement", "action": "edit"},
     {"resource": "procurement", "action": "delete"},
     {"resource": "procurement.supplier", "action": "approve"},
+    {"resource": "procurement.purchase_order", "action": "approve"},
 ]
 
 

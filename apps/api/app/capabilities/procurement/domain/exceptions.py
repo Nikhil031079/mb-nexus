@@ -18,7 +18,23 @@ class SupplierError(ProcurementError):
 
 
 class PurchaseOrderError(ProcurementError):
-    """Purchase order errors (reserved for M2+ milestones)."""
+    """Purchase order errors (Sprint 4.1 M4)."""
+
+
+class PurchaseOrderNotFoundError(PurchaseOrderError):
+    """Purchase order does not exist."""
+
+
+class PurchaseOrderValidationError(PurchaseOrderError):
+    """Purchase order data failed validation."""
+
+
+class InvalidPurchaseOrderStateError(PurchaseOrderError):
+    """Purchase order is not in a valid state for the requested operation."""
+
+
+class DuplicatePurchaseOrderNumberError(PurchaseOrderError):
+    """A purchase order with this PO number already exists."""
 
 
 class DuplicateSupplierError(SupplierError):

@@ -7,14 +7,25 @@ shared repositories needed by the policy engine.
 from __future__ import annotations
 
 from app.capabilities.procurement.repositories.department_repo import DepartmentRepository
+from app.capabilities.procurement.repositories.purchase_order_repo import (
+    PurchaseOrderRepository,
+)
 from app.capabilities.procurement.repositories.purchase_requisition_repo import (
     PurchaseRequisitionRepository,
 )
+from app.capabilities.procurement.repositories.rfq_repo import RFQRepository
+from app.capabilities.procurement.repositories.supplier_quotation_repo import (
+    SupplierQuotationRepository,
+)
 from app.capabilities.procurement.repositories.supplier_repo import SupplierRepository
 from app.capabilities.procurement.repositories.warehouse_repo import WarehouseRepository
+from app.capabilities.procurement.services.purchase_order_service import (
+    PurchaseOrderService,
+)
 from app.capabilities.procurement.services.purchase_requisition_service import (
     PurchaseRequisitionService,
 )
+from app.capabilities.procurement.services.rfq_service import RFQService
 from app.capabilities.procurement.services.supplier_service import SupplierService
 
 
@@ -27,6 +38,9 @@ class ProcurementService:
         requisition_repo: PurchaseRequisitionRepository | None = None,
         department_repo: DepartmentRepository | None = None,
         warehouse_repo: WarehouseRepository | None = None,
+        rfq_repo: RFQRepository | None = None,
+        quotation_repo: SupplierQuotationRepository | None = None,
+        po_repo: PurchaseOrderRepository | None = None,
     ) -> None:
         self._supplier_repo = supplier_repo or SupplierRepository()
         self._suppliers = SupplierService(supplier_repo=self._supplier_repo)
@@ -38,6 +52,20 @@ class ProcurementService:
             requisition_repo=self._requisition_repo,
             department_repo=self._department_repo,
             warehouse_repo=self._warehouse_repo,
+        )
+
+        self._rfq_repo = rfq_repo or RFQRepository()
+        self._quotation_repo = quotation_repo or SupplierQuotationRepository()
+        self._rfqs = RFQService(
+            rfq_repo=self._rfq_repo,
+            quotation_repo=self._quotation_repo,
+        )
+
+        self._po_repo = po_repo or PurchaseOrderRepository()
+        self._purchase_orders = PurchaseOrderService(
+            po_repo=self._po_repo,
+            supplier_repo=self._supplier_repo,
+            quotation_repo=self._quotation_repo,
         )
 
     @property
@@ -69,3 +97,28 @@ class ProcurementService:
     def warehouse_repo(self) -> WarehouseRepository:
         """Access the shared warehouse reference repository."""
         return self._warehouse_repo
+
+    @property
+    def rfqs(self) -> RFQService:
+        """Access RFQ and supplier quotation management."""
+        return self._rfqs
+
+    @property
+    def rfq_repo(self) -> RFQRepository:
+        """Access the shared RFQ repository."""
+        return self._rfq_repo
+
+    @property
+    def quotation_repo(self) -> SupplierQuotationRepository:
+        """Access the shared supplier quotation repository."""
+        return self._quotation_repo
+
+    @property
+    def purchase_orders(self) -> PurchaseOrderService:
+        """Access purchase order management."""
+        return self._purchase_orders
+
+    @property
+    def po_repo(self) -> PurchaseOrderRepository:
+        """Access the shared purchase order repository."""
+        return self._po_repo
