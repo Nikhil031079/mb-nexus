@@ -37,6 +37,26 @@ class DuplicatePurchaseOrderNumberError(PurchaseOrderError):
     """A purchase order with this PO number already exists."""
 
 
+class GoodsReceiptError(ProcurementError):
+    """Goods receipt errors (Sprint 4.1 M5)."""
+
+
+class GoodsReceiptNotFoundError(GoodsReceiptError):
+    """Goods receipt does not exist."""
+
+
+class GoodsReceiptValidationError(GoodsReceiptError):
+    """Goods receipt data failed validation."""
+
+
+class InvalidGoodsReceiptStateError(GoodsReceiptError):
+    """Goods receipt is not in a valid state for the requested operation."""
+
+
+class DuplicateGoodsReceiptNumberError(GoodsReceiptError):
+    """A goods receipt with this GRN number already exists."""
+
+
 class DuplicateSupplierError(SupplierError):
     """A supplier with this company name already exists."""
 
