@@ -27,6 +27,12 @@ from app.capabilities.procurement.application.rfq_handler import (
     RFQUpdateHandler,
     SupplierQuotationSubmitHandler,
 )
+from app.capabilities.procurement.application.vendor_invoice_handler import (
+    VendorInvoiceApproveHandler,
+    VendorInvoiceCancelHandler,
+    VendorInvoiceCreateHandler,
+    VendorInvoicePayHandler,
+)
 from app.capabilities.procurement.services.goods_receipt_service import (
     GoodsReceiptService,
 )
@@ -34,6 +40,9 @@ from app.capabilities.procurement.services.purchase_order_service import (
     PurchaseOrderService,
 )
 from app.capabilities.procurement.services.rfq_service import RFQService
+from app.capabilities.procurement.services.vendor_invoice_service import (
+    VendorInvoiceService,
+)
 from app.core.audit.service import AuditService
 from app.core.events.publisher import DomainEventPublisher
 from app.core.execution.handler import ExecutionHandler
@@ -216,6 +225,64 @@ def register_grn_handlers(
     intent_types: list[str] = []
     for handler in get_grn_handlers(
         grn_service=grn_service,
+        publisher=publisher,
+        audit_service=audit_service,
+    ):
+        registry.register(handler)
+        intent_types.append(handler.intent_type)
+    return intent_types
+
+
+def get_vendor_invoice_handlers(
+    *,
+    invoice_service: VendorInvoiceService | None = None,
+    publisher: DomainEventPublisher | None = None,
+    audit_service: AuditService | None = None,
+) -> list[ExecutionHandler]:
+    """Return all vendor invoice execution handlers in deterministic order."""
+    handlers: list[ExecutionHandler] = [
+        VendorInvoiceCreateHandler(
+            invoice_service=invoice_service,
+            publisher=publisher,
+            audit_service=audit_service,
+        ),
+        VendorInvoiceApproveHandler(
+            invoice_service=invoice_service,
+            publisher=publisher,
+            audit_service=audit_service,
+        ),
+        VendorInvoicePayHandler(
+            invoice_service=invoice_service,
+            publisher=publisher,
+            audit_service=audit_service,
+        ),
+        VendorInvoiceCancelHandler(
+            invoice_service=invoice_service,
+            publisher=publisher,
+            audit_service=audit_service,
+        ),
+    ]
+    return sorted(handlers, key=lambda h: h.priority)
+
+
+def register_vendor_invoice_handlers(
+    registry: ExecutionRegistry,
+    *,
+    invoice_service: VendorInvoiceService | None = None,
+    publisher: DomainEventPublisher | None = None,
+    audit_service: AuditService | None = None,
+) -> list[str]:
+    """Register all vendor invoice execution handlers into the given registry.
+
+    Args:
+        registry: The ExecutionRegistry to register into.
+
+    Returns:
+        The registered intent types in priority order.
+    """
+    intent_types: list[str] = []
+    for handler in get_vendor_invoice_handlers(
+        invoice_service=invoice_service,
         publisher=publisher,
         audit_service=audit_service,
     ):

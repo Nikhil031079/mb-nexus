@@ -57,6 +57,26 @@ class DuplicateGoodsReceiptNumberError(GoodsReceiptError):
     """A goods receipt with this GRN number already exists."""
 
 
+class VendorInvoiceError(ProcurementError):
+    """Vendor invoice errors (Sprint 4.1 M6)."""
+
+
+class VendorInvoiceNotFoundError(VendorInvoiceError):
+    """Vendor invoice does not exist."""
+
+
+class VendorInvoiceValidationError(VendorInvoiceError):
+    """Vendor invoice data failed validation."""
+
+
+class InvalidVendorInvoiceStateError(VendorInvoiceError):
+    """Vendor invoice is not in a valid state for the requested operation."""
+
+
+class DuplicateVendorInvoiceNumberError(VendorInvoiceError):
+    """A vendor invoice with this invoice number already exists."""
+
+
 class DuplicateSupplierError(SupplierError):
     """A supplier with this company name already exists."""
 

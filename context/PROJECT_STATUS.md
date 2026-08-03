@@ -21,7 +21,7 @@ Core packages (under `apps/api/app/core/`): approval, audit, authentication, aut
 | Capability | Status | Notes |
 |------------|--------|-------|
 | Inventory | Implemented (Sprint 006) | Products, categories, suppliers, stock adjustment through the intent pipeline |
-| Procurement | Implemented (Sprint 4.1 M1–M5) | Supplier management, purchase requisitions, RFQ, Purchase Order, Goods Receipt, capability consolidation bootstrap |
+| Procurement | Implemented (Sprint 4.1 M1–M6) | Supplier management, purchase requisitions, RFQ, Purchase Order, Goods Receipt, Vendor Invoice, capability consolidation bootstrap |
 
 ### Procurement sub-capabilities
 
@@ -30,7 +30,8 @@ Core packages (under `apps/api/app/core/`): approval, audit, authentication, aut
 - RFQ capability (Sprint 4.1 M3) — domain, execution handlers, policy rules, workflow, approval chain, API endpoints
 - Procurement Capability Consolidation (Sprint 4.1 M3.5) — single `bootstrap.py` centralizing all registration
 - Purchase Order (Sprint 4.1 M4) — domain foundation (Phase 1) + platform integration (Phase 2): intents, policy rules, execution handlers, `*Failed` events, bootstrap wiring + workflow & approval (Phase 3): PO workflow, issue approval chain, registration helpers + REST API & end-to-end pipeline (Phase 4): create/issue/cancel/close + workflow endpoints, approval-decide wiring, audit integration
-- Goods Receipt (Sprint 4.1 M5) — domain foundation (Phase 1): `GoodsReceipt`/`GoodsReceiptItem` models, repository, domain service (Lifecycle StateMachine-driven create/receive/complete/cancel), `DomainEvent`-based events, exception hierarchy; platform integration (Phase 2): GRN intents, policy rules (priorities 69–72), execution handlers with `*Failed` events, registration helpers, bootstrap wiring; workflow & approval (Phase 3): GRN workflow (`procurement.goods_receipt`), receive approval chain, registration helpers, bootstrap wiring; REST API (Phase 4): GRN list/get/create/receive/complete/cancel/workflow endpoints through the intent pipeline, warehouse-manager approval gate on receive, approval-decide wiring, audit integration, `procurement.goods_receipt:approve` permission
+- Goods Receipt (Sprint 4.1 M5) — domain foundation (Phase 1): `GoodsReceipt`/`GoodsReceiptItem` models, repository, domain service (Lifecycle StateMachine-driven create/receive/complete/cancel), `DomainEvent`-based events, exception hierarchy; platform integration (Phase 2): GRN intents, policy rules (priorities 69–72), execution handlers with `*Failed` events, registration helpers, bootstrap wiring; workflow & approval (Phase 3): GRN workflow (`procurement.goods_receipt`), receive approval chain, registration helpers, bootstrap wiring; REST API (Phase 4): GRN list/get/create/receive/complete/cancel/workflow endpoints through the intent pipeline, warehouse-manager approval gate on receive, approval-decide wiring, audit integration, `procurement.goods_receipt:approve` permission. Milestone committed (`4ba46cb`) and tagged `procurement-m5-complete`.
+- Vendor Invoice (Sprint 4.1 M6) — domain foundation (Phase 1): `VendorInvoice`/`VendorInvoiceItem` models (invoice number/date/due date/currency/items/tax/discounts/subtotal/total/status/remarks), repository, domain service (Lifecycle StateMachine-driven create/approve/pay/cancel with PO/supplier/GRN validation), `DomainEvent`-based events, exception hierarchy; platform integration (Phase 2): vendor invoice intents, 5 policy rules (priorities 73–77) enforcing billability (PO ISSUED/ACKNOWLEDGED, GRN RECEIVED/COMPLETED matching PO, DRAFT→APPROVED→PAID lifecycle), execution handlers with `*Failed` events, registration helpers, bootstrap wiring, all delegating to `VendorInvoiceService`; workflow & approval (Phase 3): vendor invoice workflow (`procurement.vendor_invoice`, create → approve → pay [approval] → completed), `finance_manager` approval chain gating the pay intent, registration helpers, bootstrap wiring; REST API (Phase 4): vendor invoice list/get/create/approve/pay/cancel/workflow endpoints through the intent pipeline, finance-manager approval gate on pay, approval-decide wiring, audit integration, `procurement.vendor_invoice:approve` permission
 
 ## Current Architecture
 
@@ -52,13 +53,13 @@ Key patterns:
 
 ## Current Test Count
 
-**2018 passing tests** (full regression, `apps/api` via pytest), including 32 new Goods Receipt REST API tests. Procurement: 932 tests across the 21 procurement test modules. Note: the full suite intermittently flakes on 1–3 pre-existing `test_database.py::TestSQLiteProvider` cases (sqlite thread-affinity in the frozen core `app/core/database/provider.py`); `test_database.py` passes 26/26 in isolation.
+**2318 passing tests** (full regression, `apps/api` via pytest), including 37 new Vendor Invoice REST API tests. Procurement: 1232 tests across the 26 procurement test modules. Note: the full suite intermittently flakes on 1–3 pre-existing `test_database.py::TestSQLiteProvider` cases (sqlite thread-affinity in the frozen core `app/core/database/provider.py`); `test_database.py` passes 26/26 in isolation.
 
 ## Latest Completed Milestone
 
-**Sprint 4.1 M5 Phase 4 — Goods Receipt REST API** (completed in working tree; commit pending).
+**Sprint 4.1 M6 Phase 4 — Vendor Invoice REST API** (completed in working tree; commit pending).
 
-Latest committed milestone: **Sprint 4.1 M5 Phase 1 — Goods Receipt Domain Foundation** (commit `24f6186`).
+Latest committed milestone: **Sprint 4.1 M5 — Goods Receipt capability** (commit `4ba46cb`, annotated tag `procurement-m5-complete`, pushed to origin/develop).
 
 ## Current Branch
 
@@ -72,4 +73,4 @@ No modifications to frozen modules are permitted.
 
 ## Next Planned Capability
 
-**Sprint 4.1 M5 — Goods Receipt** Phase 4 (REST API) is complete; milestone commit/tag pending. See `context/NEXT_TASK.md`.
+**Sprint 4.1 M6 — Vendor Invoice** Phases 1–4 (Domain Foundation, Platform Integration, Workflow & Approval, REST API) are complete; final milestone wrap-up (commit + tag) is pending on request. See `context/NEXT_TASK.md`.

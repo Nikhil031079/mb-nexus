@@ -1,10 +1,10 @@
-"""RFQ, purchase order, and goods receipt intents for MB Nexus.
+"""RFQ, purchase order, goods receipt, and vendor invoice intents for MB Nexus.
 
 Typed intent definitions for the RFQ (Request for Quotation), purchase
-order, and goods receipt domains, built on the existing Intent Platform.
-Each intent is an immutable subclass of the platform ``Intent`` model with
-its ``intent_type`` pre-set, so the shared validation, policy, and
-execution pipeline can be reused unchanged.
+order, goods receipt, and vendor invoice domains, built on the existing
+Intent Platform. Each intent is an immutable subclass of the platform
+``Intent`` model with its ``intent_type`` pre-set, so the shared
+validation, policy, and execution pipeline can be reused unchanged.
 """
 
 from __future__ import annotations
@@ -226,6 +226,66 @@ class GoodsReceiptCancelIntent(Intent):
     description: str = "Cancel a goods receipt"
 
 
+INTENT_TYPE_VENDOR_INVOICE_CREATE = "procurement.vendor_invoice.create"
+INTENT_TYPE_VENDOR_INVOICE_APPROVE = "procurement.vendor_invoice.approve"
+INTENT_TYPE_VENDOR_INVOICE_PAY = "procurement.vendor_invoice.pay"
+INTENT_TYPE_VENDOR_INVOICE_CANCEL = "procurement.vendor_invoice.cancel"
+
+VENDOR_INVOICE_INTENT_TYPES = (
+    INTENT_TYPE_VENDOR_INVOICE_CREATE,
+    INTENT_TYPE_VENDOR_INVOICE_APPROVE,
+    INTENT_TYPE_VENDOR_INVOICE_PAY,
+    INTENT_TYPE_VENDOR_INVOICE_CANCEL,
+)
+
+
+@dataclass(frozen=True, eq=False)
+class VendorInvoiceCreateIntent(Intent):
+    """Intent to create a new vendor invoice.
+
+    The ``action_payload`` carries ``supplier_id``, ``po_id``, ``grn_id``,
+    ``invoice_date``, ``due_date``, ``currency``, ``discounts``, ``remarks``,
+    and ``items`` (JSON string of billed line items).
+    """
+
+    intent_type: str = INTENT_TYPE_VENDOR_INVOICE_CREATE
+    description: str = "Create a new vendor invoice"
+
+
+@dataclass(frozen=True, eq=False)
+class VendorInvoiceApproveIntent(Intent):
+    """Intent to approve a draft vendor invoice.
+
+    The ``action_payload`` carries ``invoice_id`` and ``invoice_number``.
+    """
+
+    intent_type: str = INTENT_TYPE_VENDOR_INVOICE_APPROVE
+    description: str = "Approve a draft vendor invoice"
+
+
+@dataclass(frozen=True, eq=False)
+class VendorInvoicePayIntent(Intent):
+    """Intent to mark an approved vendor invoice as paid.
+
+    The ``action_payload`` carries ``invoice_id`` and ``invoice_number``.
+    """
+
+    intent_type: str = INTENT_TYPE_VENDOR_INVOICE_PAY
+    description: str = "Mark an approved vendor invoice as paid"
+
+
+@dataclass(frozen=True, eq=False)
+class VendorInvoiceCancelIntent(Intent):
+    """Intent to cancel a draft or approved vendor invoice.
+
+    The ``action_payload`` carries ``invoice_id``, ``invoice_number``, and
+    ``reason``.
+    """
+
+    intent_type: str = INTENT_TYPE_VENDOR_INVOICE_CANCEL
+    description: str = "Cancel a vendor invoice"
+
+
 __all__ = [
     "GOODS_RECEIPT_INTENT_TYPES",
     "GoodsReceiptCancelIntent",
@@ -246,6 +306,10 @@ __all__ = [
     "INTENT_TYPE_RFQ_ISSUE",
     "INTENT_TYPE_SUPPLIER_QUOTATION_SUBMIT",
     "INTENT_TYPE_RFQ_UPDATE",
+    "INTENT_TYPE_VENDOR_INVOICE_APPROVE",
+    "INTENT_TYPE_VENDOR_INVOICE_CANCEL",
+    "INTENT_TYPE_VENDOR_INVOICE_CREATE",
+    "INTENT_TYPE_VENDOR_INVOICE_PAY",
     "PURCHASE_ORDER_INTENT_TYPES",
     "PurchaseOrderCancelIntent",
     "PurchaseOrderCloseIntent",
@@ -258,4 +322,9 @@ __all__ = [
     "RFQIssueIntent",
     "RFQUpdateIntent",
     "SupplierQuotationSubmitIntent",
+    "VENDOR_INVOICE_INTENT_TYPES",
+    "VendorInvoiceApproveIntent",
+    "VendorInvoiceCancelIntent",
+    "VendorInvoiceCreateIntent",
+    "VendorInvoicePayIntent",
 ]

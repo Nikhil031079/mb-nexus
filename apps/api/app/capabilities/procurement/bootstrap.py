@@ -18,9 +18,11 @@ from app.capabilities.procurement.application.registration import (
     get_grn_handlers,
     get_po_handlers,
     get_rfq_handlers,
+    get_vendor_invoice_handlers,
     register_grn_handlers,
     register_po_handlers,
     register_rfq_handlers,
+    register_vendor_invoice_handlers,
 )
 from app.capabilities.procurement.application.requisition_handler import (
     PurchaseRequisitionCancelHandler,
@@ -33,6 +35,7 @@ from app.capabilities.procurement.events import (
     goods_receipt_events,
     purchase_order_events,
     rfq_events,
+    vendor_invoice_events,
 )
 from app.capabilities.procurement.events.handlers import (
     register_procurement_handlers,
@@ -45,9 +48,11 @@ from app.capabilities.procurement.policy.registration import (
     get_grn_rules,
     get_po_rules,
     get_rfq_rules,
+    get_vendor_invoice_rules,
     register_grn_rules,
     register_po_rules,
     register_rfq_rules,
+    register_vendor_invoice_rules,
 )
 from app.capabilities.procurement.policy.required_date_rule import RequiredDateRule
 from app.capabilities.procurement.policy.requisition_approval_required_rule import (
@@ -68,12 +73,16 @@ from app.capabilities.procurement.workflow.registration import (
     get_po_workflow,
     get_rfq_approval_chains,
     get_rfq_workflow,
+    get_vendor_invoice_approval_chains,
+    get_vendor_invoice_workflow,
     register_grn_approval,
     register_grn_workflow,
     register_po_approval,
     register_po_workflow,
     register_rfq_approval,
     register_rfq_workflow,
+    register_vendor_invoice_approval,
+    register_vendor_invoice_workflow,
 )
 from app.core.approval.chain import ApprovalChain, ApprovalLevel
 from app.core.approval.registry import ApprovalRegistry
@@ -129,6 +138,7 @@ def get_policy_rules() -> list[PolicyRule]:
     rules.extend(get_rfq_rules())
     rules.extend(get_po_rules())
     rules.extend(get_grn_rules())
+    rules.extend(get_vendor_invoice_rules())
     return sorted(rules, key=lambda rule: rule.priority)
 
 
@@ -142,6 +152,7 @@ def register_policy_rules(registry: PolicyRegistry) -> list[str]:
     names.extend(register_rfq_rules(registry))
     names.extend(register_po_rules(registry))
     names.extend(register_grn_rules(registry))
+    names.extend(register_vendor_invoice_rules(registry))
     return names
 
 
@@ -219,6 +230,13 @@ def get_execution_handlers(
             audit_service=audit_service,
         )
     )
+    handlers.extend(
+        get_vendor_invoice_handlers(
+            invoice_service=service.vendor_invoices,
+            publisher=publisher,
+            audit_service=audit_service,
+        )
+    )
     return sorted(handlers, key=lambda handler: handler.priority)
 
 
@@ -262,6 +280,14 @@ def register_execution_handlers(
             audit_service=audit_service,
         )
     )
+    intent_types.extend(
+        register_vendor_invoice_handlers(
+            registry,
+            invoice_service=service.vendor_invoices,
+            publisher=publisher,
+            audit_service=audit_service,
+        )
+    )
     return intent_types
 
 
@@ -272,7 +298,12 @@ def register_execution_handlers(
 
 def get_workflows() -> list[WorkflowDefinition]:
     """Return every Procurement workflow definition."""
-    return [get_rfq_workflow(), get_po_workflow(), get_grn_workflow()]
+    return [
+        get_rfq_workflow(),
+        get_po_workflow(),
+        get_grn_workflow(),
+        get_vendor_invoice_workflow(),
+    ]
 
 
 def register_workflows(registry: WorkflowRegistry) -> list[str]:
@@ -281,6 +312,7 @@ def register_workflows(registry: WorkflowRegistry) -> list[str]:
     workflow_ids.append(register_rfq_workflow(registry))
     workflow_ids.append(register_po_workflow(registry))
     workflow_ids.append(register_grn_workflow(registry))
+    workflow_ids.append(register_vendor_invoice_workflow(registry))
     return workflow_ids
 
 
@@ -315,6 +347,7 @@ def get_approval_chains() -> list[ApprovalChain]:
         *get_rfq_approval_chains(),
         *get_po_approval_chains(),
         *get_grn_approval_chains(),
+        *get_vendor_invoice_approval_chains(),
     ]
 
 
@@ -327,6 +360,7 @@ def register_approval_chains(registry: ApprovalRegistry) -> list[str]:
     intent_types.extend(register_rfq_approval(registry))
     intent_types.extend(register_po_approval(registry))
     intent_types.extend(register_grn_approval(registry))
+    intent_types.extend(register_vendor_invoice_approval(registry))
     return intent_types
 
 
@@ -334,7 +368,13 @@ def register_approval_chains(registry: ApprovalRegistry) -> list[str]:
 # Domain events
 # ---------------------------------------------------------------------------
 
-_DOMAIN_EVENT_MODULES = (domain_events, rfq_events, purchase_order_events, goods_receipt_events)
+_DOMAIN_EVENT_MODULES = (
+    domain_events,
+    rfq_events,
+    purchase_order_events,
+    goods_receipt_events,
+    vendor_invoice_events,
+)
 
 
 def get_domain_event_classes() -> tuple[type[DomainEvent], ...]:

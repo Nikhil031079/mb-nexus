@@ -21,6 +21,9 @@ from app.capabilities.procurement.repositories.supplier_quotation_repo import (
     SupplierQuotationRepository,
 )
 from app.capabilities.procurement.repositories.supplier_repo import SupplierRepository
+from app.capabilities.procurement.repositories.vendor_invoice_repo import (
+    VendorInvoiceRepository,
+)
 from app.capabilities.procurement.repositories.warehouse_repo import WarehouseRepository
 from app.capabilities.procurement.services.goods_receipt_service import (
     GoodsReceiptService,
@@ -33,6 +36,9 @@ from app.capabilities.procurement.services.purchase_requisition_service import (
 )
 from app.capabilities.procurement.services.rfq_service import RFQService
 from app.capabilities.procurement.services.supplier_service import SupplierService
+from app.capabilities.procurement.services.vendor_invoice_service import (
+    VendorInvoiceService,
+)
 
 
 class ProcurementService:
@@ -48,6 +54,7 @@ class ProcurementService:
         quotation_repo: SupplierQuotationRepository | None = None,
         po_repo: PurchaseOrderRepository | None = None,
         grn_repo: GoodsReceiptRepository | None = None,
+        invoice_repo: VendorInvoiceRepository | None = None,
     ) -> None:
         self._supplier_repo = supplier_repo or SupplierRepository()
         self._suppliers = SupplierService(supplier_repo=self._supplier_repo)
@@ -81,6 +88,14 @@ class ProcurementService:
             po_repo=self._po_repo,
             supplier_repo=self._supplier_repo,
             warehouse_repo=self._warehouse_repo,
+        )
+
+        self._invoice_repo = invoice_repo or VendorInvoiceRepository()
+        self._vendor_invoices = VendorInvoiceService(
+            invoice_repo=self._invoice_repo,
+            po_repo=self._po_repo,
+            supplier_repo=self._supplier_repo,
+            grn_repo=self._grn_repo,
         )
 
     @property
@@ -147,3 +162,13 @@ class ProcurementService:
     def grn_repo(self) -> GoodsReceiptRepository:
         """Access the shared goods receipt repository."""
         return self._grn_repo
+
+    @property
+    def vendor_invoices(self) -> VendorInvoiceService:
+        """Access vendor invoice management."""
+        return self._vendor_invoices
+
+    @property
+    def invoice_repo(self) -> VendorInvoiceRepository:
+        """Access the shared vendor invoice repository."""
+        return self._invoice_repo

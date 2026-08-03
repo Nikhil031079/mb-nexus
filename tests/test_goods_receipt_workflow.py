@@ -665,7 +665,7 @@ class TestGoodsReceiptBootstrapIntegration:
         assert WORKFLOW_ID in workflow_ids
         assert registry.has(WORKFLOW_ID)
         assert registry.resolve(WORKFLOW_ID) is GOODS_RECEIPT_WORKFLOW
-        assert registry.count() == 3
+        assert registry.count() == 4
 
     def test_get_approval_chains_includes_grn(self) -> None:
         chains = get_approval_chains()
@@ -681,4 +681,4 @@ class TestGoodsReceiptBootstrapIntegration:
         assert INTENT_TYPE_GOODS_RECEIPT_RECEIVE in intent_types
         assert registry.has(INTENT_TYPE_GOODS_RECEIPT_RECEIVE)
         assert registry.resolve(INTENT_TYPE_GOODS_RECEIPT_RECEIVE) is GRN_RECEIVE_APPROVAL_CHAIN
-        assert registry.count() == 5
+        assert registry.count() == 6

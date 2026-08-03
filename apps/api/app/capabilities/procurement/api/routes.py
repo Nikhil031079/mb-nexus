@@ -33,6 +33,10 @@ from app.capabilities.procurement.domain.purchase_order import (
     PurchaseOrderStatus,
 )
 from app.capabilities.procurement.domain.rfq_entities import RFQStatus
+from app.capabilities.procurement.domain.vendor_invoice import (
+    VendorInvoice,
+    VendorInvoiceStatus,
+)
 from app.capabilities.procurement.events.domain_events import (
     ProcurementRequisitionCancelRequested,
     ProcurementRequisitionCreateRequested,
@@ -54,6 +58,10 @@ from app.capabilities.procurement.intents import (
     INTENT_TYPE_RFQ_ISSUE,
     INTENT_TYPE_RFQ_UPDATE,
     INTENT_TYPE_SUPPLIER_QUOTATION_SUBMIT,
+    INTENT_TYPE_VENDOR_INVOICE_APPROVE,
+    INTENT_TYPE_VENDOR_INVOICE_CANCEL,
+    INTENT_TYPE_VENDOR_INVOICE_CREATE,
+    INTENT_TYPE_VENDOR_INVOICE_PAY,
 )
 from app.capabilities.procurement.services.procurement_service import ProcurementService
 from app.capabilities.procurement.workflow.goods_receipt_workflow import (
@@ -61,6 +69,9 @@ from app.capabilities.procurement.workflow.goods_receipt_workflow import (
 )
 from app.capabilities.procurement.workflow.purchase_order_workflow import (
     WORKFLOW_ID as PO_WORKFLOW_ID,
+)
+from app.capabilities.procurement.workflow.vendor_invoice_workflow import (
+    WORKFLOW_ID as VENDOR_INVOICE_WORKFLOW_ID,
 )
 from app.core.approval.engine import ApprovalEngine
 from app.core.approval.registry import ApprovalRegistry
@@ -2214,6 +2225,439 @@ async def get_goods_receipt_workflow(grn_id: str) -> dict:
 
 
 # =========================================================================
+# Vendor invoices
+# =========================================================================
+
+_VENDOR_INVOICE_INTENT_TYPES = (
+    INTENT_TYPE_VENDOR_INVOICE_CREATE,
+    INTENT_TYPE_VENDOR_INVOICE_APPROVE,
+    INTENT_TYPE_VENDOR_INVOICE_PAY,
+    INTENT_TYPE_VENDOR_INVOICE_CANCEL,
+)
+
+
+def _parse_vendor_invoice_status(raw: str | None) -> VendorInvoiceStatus | None:
+    """Parse a status string into a VendorInvoiceStatus."""
+    if not raw:
+        return None
+    try:
+        return VendorInvoiceStatus(raw)
+    except ValueError:
+        return None
+
+
+def _vendor_invoice_configuration() -> dict[str, object]:
+    """Policy configuration for vendor invoice intents.
+
+    Exposes the reference repositories the data rules validate against.
+    """
+    svc = get_service()
+    return {
+        "po_repo": svc.po_repo,
+        "supplier_repo": svc.supplier_repo,
+        "grn_repo": svc.grn_repo,
+        "invoice_repo": svc.invoice_repo,
+    }
+
+
+def _build_vendor_invoice_create_payload(
+    request: dict,
+) -> tuple[dict[str, str] | None, str]:
+    """Build a string-keyed action_payload for a vendor invoice create intent.
+
+    Line items are serialized to JSON so they fit in the string-keyed
+    ``action_payload``. Returns ``(payload, error)``.
+    """
+    required = ("po_id", "supplier_id", "grn_id", "invoice_date", "items")
+    missing = [f for f in required if not request.get(f)]
+    if missing:
+        return None, f"Missing required field(s): {', '.join(missing)}"
+    items = request.get("items")
+    if not isinstance(items, list) or not items:
+        return None, "Missing required field: items must be a non-empty list"
+    return {
+        "po_id": str(request["po_id"]),
+        "supplier_id": str(request["supplier_id"]),
+        "grn_id": str(request["grn_id"]),
+        "invoice_date": str(request["invoice_date"]),
+        "due_date": str(request.get("due_date", "")),
+        "currency": str(request.get("currency", "USD")),
+        "discounts": str(request.get("discounts", 0)),
+        "remarks": str(request.get("remarks", "")),
+        "items": json.dumps(items),
+    }, ""
+
+
+def _build_vendor_invoice_approve_payload(
+    invoice_id: str,
+    current: VendorInvoice,
+    request: dict,
+) -> dict[str, str]:
+    """Build a string-keyed action_payload for a vendor invoice approve intent."""
+    return {
+        "invoice_id": invoice_id,
+        "invoice_number": current.invoice_number,
+    }
+
+
+def _build_vendor_invoice_pay_payload(
+    invoice_id: str,
+    current: VendorInvoice,
+    request: dict,
+) -> dict[str, str]:
+    """Build a string-keyed action_payload for a vendor invoice pay intent."""
+    return {
+        "invoice_id": invoice_id,
+        "invoice_number": current.invoice_number,
+    }
+
+
+def _build_vendor_invoice_cancel_payload(
+    invoice_id: str,
+    current: VendorInvoice,
+    request: dict,
+) -> dict[str, str]:
+    """Build a string-keyed action_payload for a vendor invoice cancel intent."""
+    return {
+        "invoice_id": invoice_id,
+        "invoice_number": current.invoice_number,
+        "reason": str(request.get("reason", "")),
+    }
+
+
+def _find_vendor_invoice_workflow(invoice_id: str) -> WorkflowInstance | None:
+    """Return the workflow instance tracking a vendor invoice, if any."""
+    engine = _workflow_engine
+    if engine is None:
+        return None
+    for instance in engine.list_instances():
+        if instance.metadata.get("invoice_id") == invoice_id:
+            return instance
+    return None
+
+
+async def _start_vendor_invoice_workflow(
+    invoice_id: str,
+    intent_id: str,
+    user_id: str,
+) -> WorkflowInstance | None:
+    """Start a vendor invoice workflow and advance to the approve step."""
+    engine = _workflow_engine
+    if engine is None:
+        return None
+    instance = await engine.start(
+        VENDOR_INVOICE_WORKFLOW_ID,
+        intent_id=intent_id,
+        created_by=user_id,
+        metadata={"invoice_id": invoice_id},
+    )
+    return await engine.advance(instance.id)
+
+
+async def _advance_vendor_invoice_workflow(
+    invoice_id: str,
+    *,
+    to_complete: bool = False,
+) -> WorkflowInstance | None:
+    """Advance the workflow tracking a vendor invoice.
+
+    Resumes a waiting instance first. When ``to_complete`` is set the
+    workflow is advanced through its remaining steps until it reaches a
+    terminal state (used after the final pay operation).
+    """
+    engine = _workflow_engine
+    if engine is None:
+        return None
+    instance = _find_vendor_invoice_workflow(invoice_id)
+    if instance is None or instance.is_terminal:
+        return instance
+    if instance.is_waiting:
+        instance = await engine.resume(instance.id)
+    instance = await engine.advance(instance.id)
+    if to_complete and instance.is_active:
+        instance = await engine.advance(instance.id)
+    return instance
+
+
+async def _vendor_invoice_pipeline_execute(
+    intent_type: str,
+    description: str,
+    user_id: str,
+    payload: dict[str, str],
+    *,
+    force_approval: bool = False,
+    start_workflow: bool = False,
+) -> dict:
+    """Run a vendor invoice intent through the full intent pipeline.
+
+    Mirrors the purchase order and goods receipt flows: create intent →
+    submit → validate → policy → approval (when required) → execute →
+    audit. When ``force_approval`` is set (vendor invoice pay), a
+    REQUIRES_APPROVAL decision is synthesized so the intent always routes
+    through the registered approval chain. When ``start_workflow`` is set
+    (vendor invoice create), a vendor invoice workflow instance is started
+    and advanced to the approve step.
+    """
+    engine, processor, sm, policy_engine, execution_engine, approval_engine = _get_intent_pipeline()
+
+    try:
+        intent = await engine.create_intent(
+            intent_type=intent_type,
+            description=description,
+            source=IntentSource.USER,
+            created_by=user_id,
+            priority=IntentPriority.NORMAL,
+            action_payload=payload,
+            metadata={"request_source": "api"},
+        )
+
+        await sm.transition(intent, "submit")
+
+        validation_result = await processor.process(intent)
+        if not validation_result.is_valid:
+            await sm.transition(intent, "reject", payload={"reason": "validation_failed"})
+            return {
+                "success": False,
+                "error": "Intent validation failed",
+                "intent_id": intent.intent_id,
+                "issues": [
+                    {"code": i.code, "message": i.message, "severity": i.severity.value}
+                    for i in validation_result.issues
+                ],
+            }
+
+        decision = await policy_engine.evaluate(
+            intent,
+            correlation_id=intent.intent_id,
+            tenant_id=intent.tenant_id,
+            user_id=user_id,
+            configuration=_vendor_invoice_configuration(),
+        )
+
+        if decision.is_denied:
+            await sm.transition(intent, "reject", payload={"reason": decision.explanation})
+            denied_reasons = "; ".join(r.message for r in decision.rule_results if r.failed)
+            return {
+                "success": False,
+                "error": denied_reasons or decision.explanation,
+                "intent_id": intent.intent_id,
+            }
+
+        if force_approval:
+            decision = PolicyDecision(
+                decision=DecisionValue.REQUIRES_APPROVAL,
+                rule_results=decision.rule_results,
+                explanation="Vendor invoice payment requires finance manager approval",
+            )
+
+        if decision.requires_approval:
+            approval_request = await approval_engine.receive(
+                intent,
+                decision,
+                correlation_id=intent.intent_id,
+                tenant_id=intent.tenant_id,
+                user_id=user_id,
+            )
+            if approval_request is not None:
+                return {
+                    "success": False,
+                    "status": "requires_approval",
+                    "approval_request_id": approval_request.id,
+                    "intent_id": intent.intent_id,
+                    "message": decision.explanation,
+                }
+
+        await sm.transition(intent, "approve")
+        await sm.transition(intent, "execute")
+
+        exec_result = await execution_engine.execute(
+            intent,
+            decision,
+            configuration=_vendor_invoice_configuration(),
+        )
+
+        if exec_result.success:
+            await sm.transition(intent, "complete")
+            data: dict[str, object] = dict(exec_result.output)
+            if start_workflow and intent_type == INTENT_TYPE_VENDOR_INVOICE_CREATE:
+                invoice_id = str(exec_result.output.get("invoice_id", ""))
+                if invoice_id:
+                    instance = await _start_vendor_invoice_workflow(
+                        invoice_id, intent.intent_id, user_id
+                    )
+                    if instance is not None:
+                        data["workflow_instance_id"] = instance.id
+                        data["workflow_status"] = instance.status.value
+            return {"success": True, "data": data, "intent_id": intent.intent_id}
+
+        await sm.transition(intent, "fail")
+        return {
+            "success": False,
+            "error": "; ".join(exec_result.errors),
+            "intent_id": intent.intent_id,
+        }
+
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    except Exception as exc:
+        logger.exception("Vendor invoice intent pipeline error: intent_type=%s", intent_type)
+        return {"success": False, "error": str(exc)}
+
+
+@router.get("/vendor-invoices")
+async def list_vendor_invoices(status: str | None = None) -> dict:
+    svc = get_service()
+    try:
+        if status is not None:
+            status_enum = _parse_vendor_invoice_status(status)
+            if status_enum is None:
+                return {
+                    "success": False,
+                    "error": f"Invalid status '{status}'. Must be one of: "
+                    + ", ".join(s.value for s in VendorInvoiceStatus),
+                }
+            invoices = await svc.invoice_repo.by_status(status_enum)
+        else:
+            invoices = await svc.invoice_repo.list_all()
+        return {
+            "success": True,
+            "data": [i.to_dict() for i in invoices],
+        }
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+
+
+@router.get("/vendor-invoices/{invoice_id}")
+async def get_vendor_invoice(invoice_id: str) -> dict:
+    svc = get_service()
+    try:
+        invoice = await svc.invoice_repo.get_by_id(invoice_id)
+        if invoice is None:
+            return {"success": False, "error": f"Vendor invoice '{invoice_id}' not found"}
+        return {"success": True, "data": invoice.to_dict()}
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+
+
+@router.post("/vendor-invoices")
+async def create_vendor_invoice(request: dict) -> dict:
+    """Create a draft vendor invoice — routed through the Intent pipeline.
+
+    On success a vendor invoice workflow instance is started and advanced
+    to the approve step.
+    """
+    payload, error = _build_vendor_invoice_create_payload(request)
+    if error:
+        return {"success": False, "error": error}
+
+    user_id = request.get("user_id", "")
+    return await _vendor_invoice_pipeline_execute(
+        intent_type=INTENT_TYPE_VENDOR_INVOICE_CREATE,
+        description=f"Create vendor invoice for purchase order {payload['po_id']}",
+        user_id=user_id,
+        payload=payload,
+        start_workflow=True,
+    )
+
+
+@router.post("/vendor-invoices/{invoice_id}/approve")
+async def approve_vendor_invoice(invoice_id: str, request: dict) -> dict:
+    """Approve a draft vendor invoice — routed through the Intent pipeline.
+
+    On success the tracking workflow is advanced to the pay approval step.
+    """
+    svc = get_service()
+    try:
+        current = await svc.invoice_repo.get_by_id(invoice_id)
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    if current is None:
+        return {"success": False, "error": f"Vendor invoice '{invoice_id}' not found"}
+
+    payload = _build_vendor_invoice_approve_payload(invoice_id, current, request)
+    user_id = request.get("user_id", "")
+    result = await _vendor_invoice_pipeline_execute(
+        intent_type=INTENT_TYPE_VENDOR_INVOICE_APPROVE,
+        description=f"Approve vendor invoice {invoice_id}",
+        user_id=user_id,
+        payload=payload,
+    )
+    if result.get("success"):
+        await _advance_vendor_invoice_workflow(invoice_id)
+    return result
+
+
+@router.post("/vendor-invoices/{invoice_id}/pay")
+async def pay_vendor_invoice(invoice_id: str, request: dict) -> dict:
+    """Pay an approved vendor invoice — routed through the Intent pipeline.
+
+    Paying always routes through the finance manager approval chain
+    (VENDOR_INVOICE_PAY_APPROVAL_CHAIN), so the endpoint synthesizes a
+    REQUIRES_APPROVAL decision regardless of the policy outcome.
+    """
+    svc = get_service()
+    try:
+        current = await svc.invoice_repo.get_by_id(invoice_id)
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    if current is None:
+        return {"success": False, "error": f"Vendor invoice '{invoice_id}' not found"}
+
+    payload = _build_vendor_invoice_pay_payload(invoice_id, current, request)
+    user_id = request.get("user_id", "")
+    return await _vendor_invoice_pipeline_execute(
+        intent_type=INTENT_TYPE_VENDOR_INVOICE_PAY,
+        description=f"Pay vendor invoice {invoice_id}",
+        user_id=user_id,
+        payload=payload,
+        force_approval=True,
+    )
+
+
+@router.post("/vendor-invoices/{invoice_id}/cancel")
+async def cancel_vendor_invoice(invoice_id: str, request: dict) -> dict:
+    """Cancel a draft or approved vendor invoice — routed through the Intent pipeline."""
+    svc = get_service()
+    try:
+        current = await svc.invoice_repo.get_by_id(invoice_id)
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    if current is None:
+        return {"success": False, "error": f"Vendor invoice '{invoice_id}' not found"}
+
+    payload = _build_vendor_invoice_cancel_payload(invoice_id, current, request)
+    user_id = request.get("user_id", "")
+    return await _vendor_invoice_pipeline_execute(
+        intent_type=INTENT_TYPE_VENDOR_INVOICE_CANCEL,
+        description=f"Cancel vendor invoice {invoice_id}",
+        user_id=user_id,
+        payload=payload,
+    )
+
+
+@router.get("/vendor-invoices/{invoice_id}/workflow")
+async def get_vendor_invoice_workflow(invoice_id: str) -> dict:
+    """Get the workflow status tracking a vendor invoice lifecycle."""
+    instance = _find_vendor_invoice_workflow(invoice_id)
+    if instance is None:
+        return {
+            "success": False,
+            "error": f"No workflow instance for vendor invoice '{invoice_id}'",
+        }
+    return {
+        "success": True,
+        "data": {
+            "workflow_instance_id": instance.id,
+            "definition_id": instance.definition_id,
+            "status": instance.status.value,
+            "current_step": instance.current_step,
+            "created_by": instance.created_by,
+            "step_count": len(instance.step_results),
+        },
+    }
+
+
+# =========================================================================
 # Approval
 # =========================================================================
 
@@ -2301,6 +2745,8 @@ async def submit_approval_decision(request_id: str, request: dict) -> dict:
                 configuration = _po_configuration()
             elif intent_obj.intent_type in _GRN_INTENT_TYPES:
                 configuration = _grn_configuration()
+            elif intent_obj.intent_type in _VENDOR_INVOICE_INTENT_TYPES:
+                configuration = _vendor_invoice_configuration()
             else:
                 configuration = {"supplier_repo": svc.supplier_repo}
             policy_decision = await policy_engine.evaluate(
@@ -2337,6 +2783,10 @@ async def submit_approval_decision(request_id: str, request: dict) -> dict:
                     grn_id = str(exec_result.output.get("grn_id", ""))
                     if grn_id:
                         await _advance_grn_workflow(grn_id)
+                if intent_obj.intent_type == INTENT_TYPE_VENDOR_INVOICE_PAY:
+                    invoice_id = str(exec_result.output.get("invoice_id", ""))
+                    if invoice_id:
+                        await _advance_vendor_invoice_workflow(invoice_id, to_complete=True)
             else:
                 await sm.transition(intent_obj, "fail")
                 result["data"]["execution"] = {
@@ -2362,6 +2812,7 @@ PROCUREMENT_PERMISSIONS = [
     {"resource": "procurement.supplier", "action": "approve"},
     {"resource": "procurement.purchase_order", "action": "approve"},
     {"resource": "procurement.goods_receipt", "action": "approve"},
+    {"resource": "procurement.vendor_invoice", "action": "approve"},
 ]
 
 

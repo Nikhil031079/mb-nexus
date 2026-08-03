@@ -1,10 +1,10 @@
-"""RFQ, purchase order, and goods receipt workflow and approval registration for MB Nexus.
+"""RFQ, purchase order, goods receipt, and vendor invoice workflow and approval registration for MB Nexus.
 
-Provides deterministic lists of the RFQ, purchase order, and goods
-receipt workflow definitions and approval chains, plus helpers that
-register them into a WorkflowRegistry and an ApprovalRegistry using the
-existing registry patterns. Mirrors the RFQ policy and execution handler
-registrations.
+Provides deterministic lists of the RFQ, purchase order, goods receipt,
+and vendor invoice workflow definitions and approval chains, plus helpers
+that register them into a WorkflowRegistry and an ApprovalRegistry using
+the existing registry patterns. Mirrors the RFQ policy and execution
+handler registrations.
 """
 
 from __future__ import annotations
@@ -29,6 +29,15 @@ from app.capabilities.procurement.workflow.purchase_order_workflow import (
 )
 from app.capabilities.procurement.workflow.rfq_approval import RFQ_AWARD_APPROVAL_CHAIN
 from app.capabilities.procurement.workflow.rfq_workflow import RFQ_WORKFLOW, WORKFLOW_ID
+from app.capabilities.procurement.workflow.vendor_invoice_approval import (
+    VENDOR_INVOICE_PAY_APPROVAL_CHAIN,
+)
+from app.capabilities.procurement.workflow.vendor_invoice_workflow import (
+    VENDOR_INVOICE_WORKFLOW,
+)
+from app.capabilities.procurement.workflow.vendor_invoice_workflow import (
+    WORKFLOW_ID as VENDOR_INVOICE_WORKFLOW_ID,
+)
 from app.core.approval.chain import ApprovalChain
 from app.core.approval.registry import ApprovalRegistry
 from app.core.workflow.definition import WorkflowDefinition
@@ -156,6 +165,48 @@ def register_grn_approval(registry: ApprovalRegistry) -> list[str]:
     """
     intent_types: list[str] = []
     for chain in get_grn_approval_chains():
+        registry.register(chain)
+        intent_types.append(chain.intent_type)
+    return intent_types
+
+
+def get_vendor_invoice_workflow() -> WorkflowDefinition:
+    """Return the vendor invoice workflow definition."""
+    return VENDOR_INVOICE_WORKFLOW
+
+
+def register_vendor_invoice_workflow(registry: WorkflowRegistry) -> str:
+    """Register the vendor invoice workflow definition into the given registry.
+
+    Args:
+        registry: The WorkflowRegistry to register into.
+
+    Returns:
+        The registered workflow ID.
+    """
+    registry.register(VENDOR_INVOICE_WORKFLOW)
+    return VENDOR_INVOICE_WORKFLOW_ID
+
+
+def get_vendor_invoice_approval_chains() -> list[ApprovalChain]:
+    """Return the vendor invoice approval chains in deterministic order.
+
+    Only the vendor invoice pay intent requires approval.
+    """
+    return [VENDOR_INVOICE_PAY_APPROVAL_CHAIN]
+
+
+def register_vendor_invoice_approval(registry: ApprovalRegistry) -> list[str]:
+    """Register the vendor invoice approval chains into the given registry.
+
+    Args:
+        registry: The ApprovalRegistry to register into.
+
+    Returns:
+        The registered intent types.
+    """
+    intent_types: list[str] = []
+    for chain in get_vendor_invoice_approval_chains():
         registry.register(chain)
         intent_types.append(chain.intent_type)
     return intent_types
