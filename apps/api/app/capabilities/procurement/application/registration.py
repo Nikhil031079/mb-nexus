@@ -7,6 +7,12 @@ the standard registry pattern, mirroring the policy rule registration.
 
 from __future__ import annotations
 
+from app.capabilities.procurement.application.goods_receipt_handler import (
+    GoodsReceiptCancelHandler,
+    GoodsReceiptCompleteHandler,
+    GoodsReceiptCreateHandler,
+    GoodsReceiptReceiveHandler,
+)
 from app.capabilities.procurement.application.purchase_order_handler import (
     PurchaseOrderCancelHandler,
     PurchaseOrderCloseHandler,
@@ -20,6 +26,9 @@ from app.capabilities.procurement.application.rfq_handler import (
     RFQIssueHandler,
     RFQUpdateHandler,
     SupplierQuotationSubmitHandler,
+)
+from app.capabilities.procurement.services.goods_receipt_service import (
+    GoodsReceiptService,
 )
 from app.capabilities.procurement.services.purchase_order_service import (
     PurchaseOrderService,
@@ -149,6 +158,64 @@ def register_po_handlers(
     intent_types: list[str] = []
     for handler in get_po_handlers(
         po_service=po_service,
+        publisher=publisher,
+        audit_service=audit_service,
+    ):
+        registry.register(handler)
+        intent_types.append(handler.intent_type)
+    return intent_types
+
+
+def get_grn_handlers(
+    *,
+    grn_service: GoodsReceiptService | None = None,
+    publisher: DomainEventPublisher | None = None,
+    audit_service: AuditService | None = None,
+) -> list[ExecutionHandler]:
+    """Return all goods receipt execution handlers in deterministic order."""
+    handlers: list[ExecutionHandler] = [
+        GoodsReceiptCreateHandler(
+            grn_service=grn_service,
+            publisher=publisher,
+            audit_service=audit_service,
+        ),
+        GoodsReceiptReceiveHandler(
+            grn_service=grn_service,
+            publisher=publisher,
+            audit_service=audit_service,
+        ),
+        GoodsReceiptCompleteHandler(
+            grn_service=grn_service,
+            publisher=publisher,
+            audit_service=audit_service,
+        ),
+        GoodsReceiptCancelHandler(
+            grn_service=grn_service,
+            publisher=publisher,
+            audit_service=audit_service,
+        ),
+    ]
+    return sorted(handlers, key=lambda h: h.priority)
+
+
+def register_grn_handlers(
+    registry: ExecutionRegistry,
+    *,
+    grn_service: GoodsReceiptService | None = None,
+    publisher: DomainEventPublisher | None = None,
+    audit_service: AuditService | None = None,
+) -> list[str]:
+    """Register all goods receipt execution handlers into the given registry.
+
+    Args:
+        registry: The ExecutionRegistry to register into.
+
+    Returns:
+        The registered intent types in priority order.
+    """
+    intent_types: list[str] = []
+    for handler in get_grn_handlers(
+        grn_service=grn_service,
         publisher=publisher,
         audit_service=audit_service,
     ):

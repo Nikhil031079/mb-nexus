@@ -1,10 +1,10 @@
-"""RFQ and purchase order intents for MB Nexus.
+"""RFQ, purchase order, and goods receipt intents for MB Nexus.
 
-Typed intent definitions for the RFQ (Request for Quotation) and
-purchase order domains, built on the existing Intent Platform. Each
-intent is an immutable subclass of the platform ``Intent`` model with its
-``intent_type`` pre-set, so the shared validation, policy, and execution
-pipeline can be reused unchanged.
+Typed intent definitions for the RFQ (Request for Quotation), purchase
+order, and goods receipt domains, built on the existing Intent Platform.
+Each intent is an immutable subclass of the platform ``Intent`` model with
+its ``intent_type`` pre-set, so the shared validation, policy, and
+execution pipeline can be reused unchanged.
 """
 
 from __future__ import annotations
@@ -39,6 +39,18 @@ PURCHASE_ORDER_INTENT_TYPES = (
     INTENT_TYPE_PURCHASE_ORDER_ISSUE,
     INTENT_TYPE_PURCHASE_ORDER_CANCEL,
     INTENT_TYPE_PURCHASE_ORDER_CLOSE,
+)
+
+INTENT_TYPE_GOODS_RECEIPT_CREATE = "procurement.goods_receipt.create"
+INTENT_TYPE_GOODS_RECEIPT_RECEIVE = "procurement.goods_receipt.receive"
+INTENT_TYPE_GOODS_RECEIPT_COMPLETE = "procurement.goods_receipt.complete"
+INTENT_TYPE_GOODS_RECEIPT_CANCEL = "procurement.goods_receipt.cancel"
+
+GOODS_RECEIPT_INTENT_TYPES = (
+    INTENT_TYPE_GOODS_RECEIPT_CREATE,
+    INTENT_TYPE_GOODS_RECEIPT_RECEIVE,
+    INTENT_TYPE_GOODS_RECEIPT_COMPLETE,
+    INTENT_TYPE_GOODS_RECEIPT_CANCEL,
 )
 
 
@@ -167,7 +179,63 @@ class PurchaseOrderCloseIntent(Intent):
     description: str = "Close a purchase order"
 
 
+@dataclass(frozen=True, eq=False)
+class GoodsReceiptCreateIntent(Intent):
+    """Intent to create a new goods receipt.
+
+    The ``action_payload`` carries ``po_id``, ``supplier_id``,
+    ``warehouse_id``, ``received_date``, ``remarks``, and ``items`` (JSON
+    string of received line items).
+    """
+
+    intent_type: str = INTENT_TYPE_GOODS_RECEIPT_CREATE
+    description: str = "Create a new goods receipt"
+
+
+@dataclass(frozen=True, eq=False)
+class GoodsReceiptReceiveIntent(Intent):
+    """Intent to receive a draft goods receipt into stock.
+
+    The ``action_payload`` carries ``grn_id`` and ``grn_number``.
+    """
+
+    intent_type: str = INTENT_TYPE_GOODS_RECEIPT_RECEIVE
+    description: str = "Receive a draft goods receipt into stock"
+
+
+@dataclass(frozen=True, eq=False)
+class GoodsReceiptCompleteIntent(Intent):
+    """Intent to complete a received goods receipt.
+
+    The ``action_payload`` carries ``grn_id`` and ``grn_number``.
+    """
+
+    intent_type: str = INTENT_TYPE_GOODS_RECEIPT_COMPLETE
+    description: str = "Complete a received goods receipt"
+
+
+@dataclass(frozen=True, eq=False)
+class GoodsReceiptCancelIntent(Intent):
+    """Intent to cancel a draft or received goods receipt.
+
+    The ``action_payload`` carries ``grn_id``, ``grn_number``, and
+    ``reason``.
+    """
+
+    intent_type: str = INTENT_TYPE_GOODS_RECEIPT_CANCEL
+    description: str = "Cancel a goods receipt"
+
+
 __all__ = [
+    "GOODS_RECEIPT_INTENT_TYPES",
+    "GoodsReceiptCancelIntent",
+    "GoodsReceiptCompleteIntent",
+    "GoodsReceiptCreateIntent",
+    "GoodsReceiptReceiveIntent",
+    "INTENT_TYPE_GOODS_RECEIPT_CANCEL",
+    "INTENT_TYPE_GOODS_RECEIPT_COMPLETE",
+    "INTENT_TYPE_GOODS_RECEIPT_CREATE",
+    "INTENT_TYPE_GOODS_RECEIPT_RECEIVE",
     "INTENT_TYPE_PURCHASE_ORDER_CANCEL",
     "INTENT_TYPE_PURCHASE_ORDER_CLOSE",
     "INTENT_TYPE_PURCHASE_ORDER_CREATE",

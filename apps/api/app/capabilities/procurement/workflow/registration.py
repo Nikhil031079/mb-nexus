@@ -1,13 +1,23 @@
-"""RFQ and purchase order workflow and approval registration for MB Nexus.
+"""RFQ, purchase order, and goods receipt workflow and approval registration for MB Nexus.
 
-Provides deterministic lists of the RFQ and purchase order workflow
-definitions and approval chains, plus helpers that register them into a
-WorkflowRegistry and an ApprovalRegistry using the existing registry
-patterns. Mirrors the RFQ policy and execution handler registrations.
+Provides deterministic lists of the RFQ, purchase order, and goods
+receipt workflow definitions and approval chains, plus helpers that
+register them into a WorkflowRegistry and an ApprovalRegistry using the
+existing registry patterns. Mirrors the RFQ policy and execution handler
+registrations.
 """
 
 from __future__ import annotations
 
+from app.capabilities.procurement.workflow.goods_receipt_approval import (
+    GRN_RECEIVE_APPROVAL_CHAIN,
+)
+from app.capabilities.procurement.workflow.goods_receipt_workflow import (
+    GOODS_RECEIPT_WORKFLOW,
+)
+from app.capabilities.procurement.workflow.goods_receipt_workflow import (
+    WORKFLOW_ID as GRN_WORKFLOW_ID,
+)
 from app.capabilities.procurement.workflow.purchase_order_approval import (
     PO_ISSUE_APPROVAL_CHAIN,
 )
@@ -104,6 +114,48 @@ def register_po_approval(registry: ApprovalRegistry) -> list[str]:
     """
     intent_types: list[str] = []
     for chain in get_po_approval_chains():
+        registry.register(chain)
+        intent_types.append(chain.intent_type)
+    return intent_types
+
+
+def get_grn_workflow() -> WorkflowDefinition:
+    """Return the goods receipt workflow definition."""
+    return GOODS_RECEIPT_WORKFLOW
+
+
+def register_grn_workflow(registry: WorkflowRegistry) -> str:
+    """Register the goods receipt workflow definition into the given registry.
+
+    Args:
+        registry: The WorkflowRegistry to register into.
+
+    Returns:
+        The registered workflow ID.
+    """
+    registry.register(GOODS_RECEIPT_WORKFLOW)
+    return GRN_WORKFLOW_ID
+
+
+def get_grn_approval_chains() -> list[ApprovalChain]:
+    """Return the goods receipt approval chains in deterministic order.
+
+    Only the goods receipt receive intent requires approval.
+    """
+    return [GRN_RECEIVE_APPROVAL_CHAIN]
+
+
+def register_grn_approval(registry: ApprovalRegistry) -> list[str]:
+    """Register the goods receipt approval chains into the given registry.
+
+    Args:
+        registry: The ApprovalRegistry to register into.
+
+    Returns:
+        The registered intent types.
+    """
+    intent_types: list[str] = []
+    for chain in get_grn_approval_chains():
         registry.register(chain)
         intent_types.append(chain.intent_type)
     return intent_types

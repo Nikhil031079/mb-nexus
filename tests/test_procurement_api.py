@@ -285,4 +285,4 @@ class TestProcurementAPI:
     def test_list_permissions(self, client: TestClient) -> None:
         resp = client.get("/api/v1/procurement/permissions")
         assert resp.status_code == 200
-        assert len(resp.json()["data"]) == 6
+        assert len(resp.json()["data"]) == 7

@@ -7,6 +7,9 @@ shared repositories needed by the policy engine.
 from __future__ import annotations
 
 from app.capabilities.procurement.repositories.department_repo import DepartmentRepository
+from app.capabilities.procurement.repositories.goods_receipt_repo import (
+    GoodsReceiptRepository,
+)
 from app.capabilities.procurement.repositories.purchase_order_repo import (
     PurchaseOrderRepository,
 )
@@ -19,6 +22,9 @@ from app.capabilities.procurement.repositories.supplier_quotation_repo import (
 )
 from app.capabilities.procurement.repositories.supplier_repo import SupplierRepository
 from app.capabilities.procurement.repositories.warehouse_repo import WarehouseRepository
+from app.capabilities.procurement.services.goods_receipt_service import (
+    GoodsReceiptService,
+)
 from app.capabilities.procurement.services.purchase_order_service import (
     PurchaseOrderService,
 )
@@ -41,6 +47,7 @@ class ProcurementService:
         rfq_repo: RFQRepository | None = None,
         quotation_repo: SupplierQuotationRepository | None = None,
         po_repo: PurchaseOrderRepository | None = None,
+        grn_repo: GoodsReceiptRepository | None = None,
     ) -> None:
         self._supplier_repo = supplier_repo or SupplierRepository()
         self._suppliers = SupplierService(supplier_repo=self._supplier_repo)
@@ -66,6 +73,14 @@ class ProcurementService:
             po_repo=self._po_repo,
             supplier_repo=self._supplier_repo,
             quotation_repo=self._quotation_repo,
+        )
+
+        self._grn_repo = grn_repo or GoodsReceiptRepository()
+        self._goods_receipts = GoodsReceiptService(
+            grn_repo=self._grn_repo,
+            po_repo=self._po_repo,
+            supplier_repo=self._supplier_repo,
+            warehouse_repo=self._warehouse_repo,
         )
 
     @property
@@ -122,3 +137,13 @@ class ProcurementService:
     def po_repo(self) -> PurchaseOrderRepository:
         """Access the shared purchase order repository."""
         return self._po_repo
+
+    @property
+    def goods_receipts(self) -> GoodsReceiptService:
+        """Access goods receipt management."""
+        return self._goods_receipts
+
+    @property
+    def grn_repo(self) -> GoodsReceiptRepository:
+        """Access the shared goods receipt repository."""
+        return self._grn_repo

@@ -660,7 +660,7 @@ class TestPurchaseOrderBootstrapIntegration:
         assert WORKFLOW_ID in workflow_ids
         assert registry.has(WORKFLOW_ID)
         assert registry.resolve(WORKFLOW_ID) is PURCHASE_ORDER_WORKFLOW
-        assert registry.count() == 2
+        assert registry.count() == 3
 
     def test_get_approval_chains_includes_po(self) -> None:
         chains = get_approval_chains()
@@ -676,4 +676,4 @@ class TestPurchaseOrderBootstrapIntegration:
         assert INTENT_TYPE_PURCHASE_ORDER_ISSUE in intent_types
         assert registry.has(INTENT_TYPE_PURCHASE_ORDER_ISSUE)
         assert registry.resolve(INTENT_TYPE_PURCHASE_ORDER_ISSUE) is PO_ISSUE_APPROVAL_CHAIN
-        assert registry.count() == 4
+        assert registry.count() == 5

@@ -24,6 +24,10 @@ from app.capabilities.procurement.domain.entities import (
     SupplierStatus,
 )
 from app.capabilities.procurement.domain.exceptions import ProcurementError
+from app.capabilities.procurement.domain.goods_receipt import (
+    GoodsReceipt,
+    GoodsReceiptStatus,
+)
 from app.capabilities.procurement.domain.purchase_order import (
     PurchaseOrder,
     PurchaseOrderStatus,
@@ -36,6 +40,10 @@ from app.capabilities.procurement.events.domain_events import (
     ProcurementSupplierCreateRequested,
 )
 from app.capabilities.procurement.intents import (
+    INTENT_TYPE_GOODS_RECEIPT_CANCEL,
+    INTENT_TYPE_GOODS_RECEIPT_COMPLETE,
+    INTENT_TYPE_GOODS_RECEIPT_CREATE,
+    INTENT_TYPE_GOODS_RECEIPT_RECEIVE,
     INTENT_TYPE_PURCHASE_ORDER_CANCEL,
     INTENT_TYPE_PURCHASE_ORDER_CLOSE,
     INTENT_TYPE_PURCHASE_ORDER_CREATE,
@@ -48,6 +56,9 @@ from app.capabilities.procurement.intents import (
     INTENT_TYPE_SUPPLIER_QUOTATION_SUBMIT,
 )
 from app.capabilities.procurement.services.procurement_service import ProcurementService
+from app.capabilities.procurement.workflow.goods_receipt_workflow import (
+    WORKFLOW_ID as GRN_WORKFLOW_ID,
+)
 from app.capabilities.procurement.workflow.purchase_order_workflow import (
     WORKFLOW_ID as PO_WORKFLOW_ID,
 )
@@ -1778,6 +1789,431 @@ async def get_purchase_order_workflow(po_id: str) -> dict:
 
 
 # =========================================================================
+# Goods receipts
+# =========================================================================
+
+_GRN_INTENT_TYPES = (
+    INTENT_TYPE_GOODS_RECEIPT_CREATE,
+    INTENT_TYPE_GOODS_RECEIPT_RECEIVE,
+    INTENT_TYPE_GOODS_RECEIPT_COMPLETE,
+    INTENT_TYPE_GOODS_RECEIPT_CANCEL,
+)
+
+
+def _parse_grn_status(raw: str | None) -> GoodsReceiptStatus | None:
+    """Parse a status string into a GoodsReceiptStatus."""
+    if not raw:
+        return None
+    try:
+        return GoodsReceiptStatus(raw)
+    except ValueError:
+        return None
+
+
+def _grn_configuration() -> dict[str, object]:
+    """Policy configuration for goods receipt intents.
+
+    Exposes the reference repositories the data rules validate against.
+    """
+    svc = get_service()
+    return {
+        "po_repo": svc.po_repo,
+        "supplier_repo": svc.supplier_repo,
+        "grn_repo": svc.grn_repo,
+    }
+
+
+def _build_grn_create_payload(request: dict) -> tuple[dict[str, str] | None, str]:
+    """Build a string-keyed action_payload for a goods receipt create intent.
+
+    Line items are serialized to JSON so they fit in the string-keyed
+    ``action_payload``. Returns ``(payload, error)``.
+    """
+    required = ("po_id", "supplier_id", "warehouse_id", "items")
+    missing = [f for f in required if not request.get(f)]
+    if missing:
+        return None, f"Missing required field(s): {', '.join(missing)}"
+    items = request.get("items")
+    if not isinstance(items, list) or not items:
+        return None, "Missing required field: items must be a non-empty list"
+    return {
+        "po_id": str(request["po_id"]),
+        "supplier_id": str(request["supplier_id"]),
+        "warehouse_id": str(request["warehouse_id"]),
+        "received_date": str(request.get("received_date", "")),
+        "remarks": str(request.get("remarks", "")),
+        "items": json.dumps(items),
+    }, ""
+
+
+def _build_grn_receive_payload(
+    grn_id: str,
+    current: GoodsReceipt,
+    request: dict,
+) -> dict[str, str]:
+    """Build a string-keyed action_payload for a goods receipt receive intent."""
+    return {
+        "grn_id": grn_id,
+        "grn_number": current.grn_number,
+    }
+
+
+def _build_grn_complete_payload(
+    grn_id: str,
+    current: GoodsReceipt,
+) -> dict[str, str]:
+    """Build a string-keyed action_payload for a goods receipt complete intent."""
+    return {
+        "grn_id": grn_id,
+        "grn_number": current.grn_number,
+    }
+
+
+def _build_grn_cancel_payload(
+    grn_id: str,
+    current: GoodsReceipt,
+    request: dict,
+) -> dict[str, str]:
+    """Build a string-keyed action_payload for a goods receipt cancel intent."""
+    return {
+        "grn_id": grn_id,
+        "grn_number": current.grn_number,
+        "reason": str(request.get("reason", "")),
+    }
+
+
+def _find_grn_workflow(grn_id: str) -> WorkflowInstance | None:
+    """Return the workflow instance tracking a goods receipt, if any."""
+    engine = _workflow_engine
+    if engine is None:
+        return None
+    for instance in engine.list_instances():
+        if instance.metadata.get("grn_id") == grn_id:
+            return instance
+    return None
+
+
+async def _start_grn_workflow(
+    grn_id: str,
+    intent_id: str,
+    user_id: str,
+) -> WorkflowInstance | None:
+    """Start a goods receipt workflow and advance to the receive approval step."""
+    engine = _workflow_engine
+    if engine is None:
+        return None
+    instance = await engine.start(
+        GRN_WORKFLOW_ID,
+        intent_id=intent_id,
+        created_by=user_id,
+        metadata={"grn_id": grn_id},
+    )
+    return await engine.advance(instance.id)
+
+
+async def _advance_grn_workflow(
+    grn_id: str,
+    *,
+    to_complete: bool = False,
+) -> WorkflowInstance | None:
+    """Advance the workflow tracking a goods receipt.
+
+    Resumes a waiting instance first. When ``to_complete`` is set the
+    workflow is advanced through its remaining steps until it reaches a
+    terminal state (used after the final complete operation).
+    """
+    engine = _workflow_engine
+    if engine is None:
+        return None
+    instance = _find_grn_workflow(grn_id)
+    if instance is None or instance.is_terminal:
+        return instance
+    if instance.is_waiting:
+        instance = await engine.resume(instance.id)
+    instance = await engine.advance(instance.id)
+    if to_complete and instance.is_active:
+        instance = await engine.advance(instance.id)
+    return instance
+
+
+async def _grn_pipeline_execute(
+    intent_type: str,
+    description: str,
+    user_id: str,
+    payload: dict[str, str],
+    *,
+    force_approval: bool = False,
+    start_workflow: bool = False,
+) -> dict:
+    """Run a goods receipt intent through the full intent pipeline.
+
+    Mirrors the purchase order flow: create intent → submit → validate →
+    policy → approval (when required) → execute → audit. When
+    ``force_approval`` is set (goods receipt receive), a REQUIRES_APPROVAL
+    decision is synthesized so the intent always routes through the
+    registered approval chain. When ``start_workflow`` is set (goods
+    receipt create), a goods receipt workflow instance is started and
+    advanced to the receive approval step.
+    """
+    engine, processor, sm, policy_engine, execution_engine, approval_engine = _get_intent_pipeline()
+
+    try:
+        intent = await engine.create_intent(
+            intent_type=intent_type,
+            description=description,
+            source=IntentSource.USER,
+            created_by=user_id,
+            priority=IntentPriority.NORMAL,
+            action_payload=payload,
+            metadata={"request_source": "api"},
+        )
+
+        await sm.transition(intent, "submit")
+
+        validation_result = await processor.process(intent)
+        if not validation_result.is_valid:
+            await sm.transition(intent, "reject", payload={"reason": "validation_failed"})
+            return {
+                "success": False,
+                "error": "Intent validation failed",
+                "intent_id": intent.intent_id,
+                "issues": [
+                    {"code": i.code, "message": i.message, "severity": i.severity.value}
+                    for i in validation_result.issues
+                ],
+            }
+
+        decision = await policy_engine.evaluate(
+            intent,
+            correlation_id=intent.intent_id,
+            tenant_id=intent.tenant_id,
+            user_id=user_id,
+            configuration=_grn_configuration(),
+        )
+
+        if decision.is_denied:
+            await sm.transition(intent, "reject", payload={"reason": decision.explanation})
+            denied_reasons = "; ".join(r.message for r in decision.rule_results if r.failed)
+            return {
+                "success": False,
+                "error": denied_reasons or decision.explanation,
+                "intent_id": intent.intent_id,
+            }
+
+        if force_approval:
+            decision = PolicyDecision(
+                decision=DecisionValue.REQUIRES_APPROVAL,
+                rule_results=decision.rule_results,
+                explanation="Goods receipt receive requires warehouse manager approval",
+            )
+
+        if decision.requires_approval:
+            approval_request = await approval_engine.receive(
+                intent,
+                decision,
+                correlation_id=intent.intent_id,
+                tenant_id=intent.tenant_id,
+                user_id=user_id,
+            )
+            if approval_request is not None:
+                return {
+                    "success": False,
+                    "status": "requires_approval",
+                    "approval_request_id": approval_request.id,
+                    "intent_id": intent.intent_id,
+                    "message": decision.explanation,
+                }
+
+        await sm.transition(intent, "approve")
+        await sm.transition(intent, "execute")
+
+        exec_result = await execution_engine.execute(
+            intent,
+            decision,
+            configuration=_grn_configuration(),
+        )
+
+        if exec_result.success:
+            await sm.transition(intent, "complete")
+            data: dict[str, object] = dict(exec_result.output)
+            if start_workflow and intent_type == INTENT_TYPE_GOODS_RECEIPT_CREATE:
+                grn_id = str(exec_result.output.get("grn_id", ""))
+                if grn_id:
+                    instance = await _start_grn_workflow(grn_id, intent.intent_id, user_id)
+                    if instance is not None:
+                        data["workflow_instance_id"] = instance.id
+                        data["workflow_status"] = instance.status.value
+            return {"success": True, "data": data, "intent_id": intent.intent_id}
+
+        await sm.transition(intent, "fail")
+        return {
+            "success": False,
+            "error": "; ".join(exec_result.errors),
+            "intent_id": intent.intent_id,
+        }
+
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    except Exception as exc:
+        logger.exception("Goods receipt intent pipeline error: intent_type=%s", intent_type)
+        return {"success": False, "error": str(exc)}
+
+
+@router.get("/goods-receipts")
+async def list_goods_receipts(status: str | None = None) -> dict:
+    svc = get_service()
+    try:
+        if status is not None:
+            status_enum = _parse_grn_status(status)
+            if status_enum is None:
+                return {
+                    "success": False,
+                    "error": f"Invalid status '{status}'. Must be one of: "
+                    + ", ".join(s.value for s in GoodsReceiptStatus),
+                }
+            receipts = await svc.grn_repo.by_status(status_enum)
+        else:
+            receipts = await svc.grn_repo.list_all()
+        return {
+            "success": True,
+            "data": [r.to_dict() for r in receipts],
+        }
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+
+
+@router.get("/goods-receipts/{grn_id}")
+async def get_goods_receipt(grn_id: str) -> dict:
+    svc = get_service()
+    try:
+        grn = await svc.grn_repo.get_by_id(grn_id)
+        if grn is None:
+            return {"success": False, "error": f"Goods receipt '{grn_id}' not found"}
+        return {"success": True, "data": grn.to_dict()}
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+
+
+@router.post("/goods-receipts")
+async def create_goods_receipt(request: dict) -> dict:
+    """Create a draft goods receipt — routed through the Intent pipeline.
+
+    On success a goods receipt workflow instance is started and advanced
+    to the receive approval step.
+    """
+    payload, error = _build_grn_create_payload(request)
+    if error:
+        return {"success": False, "error": error}
+
+    user_id = request.get("user_id", "")
+    return await _grn_pipeline_execute(
+        intent_type=INTENT_TYPE_GOODS_RECEIPT_CREATE,
+        description=f"Create goods receipt for purchase order {payload['po_id']}",
+        user_id=user_id,
+        payload=payload,
+        start_workflow=True,
+    )
+
+
+@router.post("/goods-receipts/{grn_id}/receive")
+async def receive_goods_receipt(grn_id: str, request: dict) -> dict:
+    """Receive a draft goods receipt into stock — routed through the Intent pipeline.
+
+    Receiving always routes through the warehouse manager approval chain
+    (GRN_RECEIVE_APPROVAL_CHAIN), so the endpoint synthesizes a
+    REQUIRES_APPROVAL decision regardless of the policy outcome.
+    """
+    svc = get_service()
+    try:
+        current = await svc.grn_repo.get_by_id(grn_id)
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    if current is None:
+        return {"success": False, "error": f"Goods receipt '{grn_id}' not found"}
+
+    payload = _build_grn_receive_payload(grn_id, current, request)
+    user_id = request.get("user_id", "")
+    return await _grn_pipeline_execute(
+        intent_type=INTENT_TYPE_GOODS_RECEIPT_RECEIVE,
+        description=f"Receive goods receipt {grn_id} into stock",
+        user_id=user_id,
+        payload=payload,
+        force_approval=True,
+    )
+
+
+@router.post("/goods-receipts/{grn_id}/complete")
+async def complete_goods_receipt(grn_id: str, request: dict) -> dict:
+    """Complete a received goods receipt — routed through the Intent pipeline.
+
+    On success the tracking workflow is advanced through its remaining
+    steps to completion.
+    """
+    svc = get_service()
+    try:
+        current = await svc.grn_repo.get_by_id(grn_id)
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    if current is None:
+        return {"success": False, "error": f"Goods receipt '{grn_id}' not found"}
+
+    payload = _build_grn_complete_payload(grn_id, current)
+    user_id = request.get("user_id", "")
+    result = await _grn_pipeline_execute(
+        intent_type=INTENT_TYPE_GOODS_RECEIPT_COMPLETE,
+        description=f"Complete goods receipt {grn_id}",
+        user_id=user_id,
+        payload=payload,
+    )
+    if result.get("success"):
+        await _advance_grn_workflow(grn_id, to_complete=True)
+    return result
+
+
+@router.post("/goods-receipts/{grn_id}/cancel")
+async def cancel_goods_receipt(grn_id: str, request: dict) -> dict:
+    """Cancel a draft or received goods receipt — routed through the Intent pipeline."""
+    svc = get_service()
+    try:
+        current = await svc.grn_repo.get_by_id(grn_id)
+    except ProcurementError as exc:
+        return {"success": False, "error": str(exc)}
+    if current is None:
+        return {"success": False, "error": f"Goods receipt '{grn_id}' not found"}
+
+    payload = _build_grn_cancel_payload(grn_id, current, request)
+    user_id = request.get("user_id", "")
+    return await _grn_pipeline_execute(
+        intent_type=INTENT_TYPE_GOODS_RECEIPT_CANCEL,
+        description=f"Cancel goods receipt {grn_id}",
+        user_id=user_id,
+        payload=payload,
+    )
+
+
+@router.get("/goods-receipts/{grn_id}/workflow")
+async def get_goods_receipt_workflow(grn_id: str) -> dict:
+    """Get the workflow status tracking a goods receipt lifecycle."""
+    instance = _find_grn_workflow(grn_id)
+    if instance is None:
+        return {
+            "success": False,
+            "error": f"No workflow instance for goods receipt '{grn_id}'",
+        }
+    return {
+        "success": True,
+        "data": {
+            "workflow_instance_id": instance.id,
+            "definition_id": instance.definition_id,
+            "status": instance.status.value,
+            "current_step": instance.current_step,
+            "created_by": instance.created_by,
+            "step_count": len(instance.step_results),
+        },
+    }
+
+
+# =========================================================================
 # Approval
 # =========================================================================
 
@@ -1861,11 +2297,12 @@ async def submit_approval_decision(request_id: str, request: dict) -> dict:
                 }
 
             svc = get_service()
-            configuration = (
-                _po_configuration()
-                if intent_obj.intent_type in _PO_INTENT_TYPES
-                else {"supplier_repo": svc.supplier_repo}
-            )
+            if intent_obj.intent_type in _PO_INTENT_TYPES:
+                configuration = _po_configuration()
+            elif intent_obj.intent_type in _GRN_INTENT_TYPES:
+                configuration = _grn_configuration()
+            else:
+                configuration = {"supplier_repo": svc.supplier_repo}
             policy_decision = await policy_engine.evaluate(
                 intent_obj,
                 correlation_id=intent_id,
@@ -1896,6 +2333,10 @@ async def submit_approval_decision(request_id: str, request: dict) -> dict:
                     po_id = str(exec_result.output.get("po_id", ""))
                     if po_id:
                         await _advance_po_workflow(po_id)
+                if intent_obj.intent_type == INTENT_TYPE_GOODS_RECEIPT_RECEIVE:
+                    grn_id = str(exec_result.output.get("grn_id", ""))
+                    if grn_id:
+                        await _advance_grn_workflow(grn_id)
             else:
                 await sm.transition(intent_obj, "fail")
                 result["data"]["execution"] = {
@@ -1920,6 +2361,7 @@ PROCUREMENT_PERMISSIONS = [
     {"resource": "procurement", "action": "delete"},
     {"resource": "procurement.supplier", "action": "approve"},
     {"resource": "procurement.purchase_order", "action": "approve"},
+    {"resource": "procurement.goods_receipt", "action": "approve"},
 ]
 
 

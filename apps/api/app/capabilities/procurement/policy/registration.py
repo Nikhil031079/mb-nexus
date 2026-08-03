@@ -14,6 +14,12 @@ from app.capabilities.procurement.policy.approved_purchase_requisition_rule impo
 from app.capabilities.procurement.policy.approved_quotation_rule import (
     ApprovedQuotationRule,
 )
+from app.capabilities.procurement.policy.goods_receipt_editable_rule import (
+    GoodsReceiptEditableRule,
+)
+from app.capabilities.procurement.policy.goods_receipt_items_rule import (
+    GoodsReceiptItemsRule,
+)
 from app.capabilities.procurement.policy.purchase_order_closable_rule import (
     PurchaseOrderClosableRule,
 )
@@ -25,6 +31,12 @@ from app.capabilities.procurement.policy.unique_supplier_quotation_rule import (
     UniqueSupplierQuotationRule,
 )
 from app.capabilities.procurement.policy.valid_closing_date_rule import ValidClosingDateRule
+from app.capabilities.procurement.policy.valid_receipt_po_rule import (
+    ValidReceiptPurchaseOrderRule,
+)
+from app.capabilities.procurement.policy.valid_receipt_supplier_rule import (
+    ValidReceiptSupplierRule,
+)
 from app.capabilities.procurement.policy.valid_supplier_rule import ValidSupplierRule
 from app.core.policy.registry import PolicyRegistry
 from app.core.policy.rules import PolicyRule
@@ -80,6 +92,33 @@ def register_po_rules(registry: PolicyRegistry) -> list[str]:
     """
     names: list[str] = []
     for rule in get_po_rules():
+        registry.register(rule)
+        names.append(rule.name)
+    return names
+
+
+def get_grn_rules() -> list[PolicyRule]:
+    """Return all goods receipt policy rules in deterministic priority order."""
+    rules: list[PolicyRule] = [
+        ValidReceiptPurchaseOrderRule(),
+        ValidReceiptSupplierRule(),
+        GoodsReceiptEditableRule(),
+        GoodsReceiptItemsRule(),
+    ]
+    return sorted(rules, key=lambda r: r.priority)
+
+
+def register_grn_rules(registry: PolicyRegistry) -> list[str]:
+    """Register all goods receipt policy rules into the given registry.
+
+    Args:
+        registry: The PolicyRegistry to register into.
+
+    Returns:
+        The registered rule names in priority order.
+    """
+    names: list[str] = []
+    for rule in get_grn_rules():
         registry.register(rule)
         names.append(rule.name)
     return names

@@ -30,7 +30,7 @@ Core packages (under `apps/api/app/core/`): approval, audit, authentication, aut
 - RFQ capability (Sprint 4.1 M3) — domain, execution handlers, policy rules, workflow, approval chain, API endpoints
 - Procurement Capability Consolidation (Sprint 4.1 M3.5) — single `bootstrap.py` centralizing all registration
 - Purchase Order (Sprint 4.1 M4) — domain foundation (Phase 1) + platform integration (Phase 2): intents, policy rules, execution handlers, `*Failed` events, bootstrap wiring + workflow & approval (Phase 3): PO workflow, issue approval chain, registration helpers + REST API & end-to-end pipeline (Phase 4): create/issue/cancel/close + workflow endpoints, approval-decide wiring, audit integration
-- Goods Receipt (Sprint 4.1 M5) — domain foundation (Phase 1): `GoodsReceipt`/`GoodsReceiptItem` models, repository, domain service (Lifecycle StateMachine-driven create/receive/complete/cancel), `DomainEvent`-based events, exception hierarchy; Intent/Policy/Execution/Workflow/Approval/API explicitly out of scope for this phase
+- Goods Receipt (Sprint 4.1 M5) — domain foundation (Phase 1): `GoodsReceipt`/`GoodsReceiptItem` models, repository, domain service (Lifecycle StateMachine-driven create/receive/complete/cancel), `DomainEvent`-based events, exception hierarchy; platform integration (Phase 2): GRN intents, policy rules (priorities 69–72), execution handlers with `*Failed` events, registration helpers, bootstrap wiring; workflow & approval (Phase 3): GRN workflow (`procurement.goods_receipt`), receive approval chain, registration helpers, bootstrap wiring; REST API (Phase 4): GRN list/get/create/receive/complete/cancel/workflow endpoints through the intent pipeline, warehouse-manager approval gate on receive, approval-decide wiring, audit integration, `procurement.goods_receipt:approve` permission
 
 ## Current Architecture
 
@@ -52,13 +52,13 @@ Key patterns:
 
 ## Current Test Count
 
-**1841 passing tests** (full regression, `apps/api` via pytest), including 91 new Goods Receipt unit tests. Procurement: 755 tests across the 17 procurement test modules. Note: the full suite intermittently flakes on 1–3 pre-existing `test_database.py::TestSQLiteProvider` cases (sqlite thread-affinity in the frozen core `app/core/database/provider.py`); `test_database.py` passes 26/26 in isolation.
+**2018 passing tests** (full regression, `apps/api` via pytest), including 32 new Goods Receipt REST API tests. Procurement: 932 tests across the 21 procurement test modules. Note: the full suite intermittently flakes on 1–3 pre-existing `test_database.py::TestSQLiteProvider` cases (sqlite thread-affinity in the frozen core `app/core/database/provider.py`); `test_database.py` passes 26/26 in isolation.
 
 ## Latest Completed Milestone
 
-**Sprint 4.1 M5 Phase 1 — Goods Receipt Domain Foundation** (completed in working tree; commit pending).
+**Sprint 4.1 M5 Phase 4 — Goods Receipt REST API** (completed in working tree; commit pending).
 
-Latest committed milestone: **Sprint 4.1 M4 — Purchase Order capability complete** (commit `aa53128`, tag `procurement-m4-complete`).
+Latest committed milestone: **Sprint 4.1 M5 Phase 1 — Goods Receipt Domain Foundation** (commit `24f6186`).
 
 ## Current Branch
 
@@ -72,4 +72,4 @@ No modifications to frozen modules are permitted.
 
 ## Next Planned Capability
 
-**Sprint 4.1 M5 — Goods Receipt** Phase 1 (domain foundation) is complete; milestone commit/tag and remaining phases (platform integration, workflow & approval, REST API) pending. See `context/NEXT_TASK.md`.
+**Sprint 4.1 M5 — Goods Receipt** Phase 4 (REST API) is complete; milestone commit/tag pending. See `context/NEXT_TASK.md`.

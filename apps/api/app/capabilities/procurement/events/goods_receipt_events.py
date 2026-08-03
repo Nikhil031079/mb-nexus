@@ -61,3 +61,54 @@ class GoodsReceiptCancelledEvent(DomainEvent):
     po_id: str = ""
     reason: str = ""
     status: str = ""
+
+
+@dataclass(frozen=True)
+class GoodsReceiptCreateFailed(DomainEvent):
+    """Published when goods receipt creation execution fails."""
+
+    event_type: str = field(
+        default="procurement.goods_receipt.create.failed",
+        init=False,
+    )
+    intent_id: str = ""
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class GoodsReceiptReceiveFailed(DomainEvent):
+    """Published when goods receipt receiving execution fails."""
+
+    event_type: str = field(
+        default="procurement.goods_receipt.receive.failed",
+        init=False,
+    )
+    intent_id: str = ""
+    grn_id: str = ""
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class GoodsReceiptCompleteFailed(DomainEvent):
+    """Published when goods receipt completion execution fails."""
+
+    event_type: str = field(
+        default="procurement.goods_receipt.complete.failed",
+        init=False,
+    )
+    intent_id: str = ""
+    grn_id: str = ""
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class GoodsReceiptCancelFailed(DomainEvent):
+    """Published when goods receipt cancellation execution fails."""
+
+    event_type: str = field(
+        default="procurement.goods_receipt.cancel.failed",
+        init=False,
+    )
+    intent_id: str = ""
+    grn_id: str = ""
+    error: str = ""
